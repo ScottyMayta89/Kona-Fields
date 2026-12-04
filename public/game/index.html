@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>MetalHeart — Kona Fields</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%237ff7ff'/%3E%3C/svg%3E" />
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
 <style>
   :root {
     --panel: rgba(12, 8, 22, 0.72);
@@ -15,23 +18,62 @@
     margin: 0;
     height: 100%;
     overflow: hidden;
-    background: #07050d;
+    background: #000;
     color: var(--ink);
     font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
     user-select: none;
   }
-  #game {
+  /* PS2-style frame: fixed 16:9 internal resolution, scaled up with hard pixels */
+  #stage {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    width: min(100vw, 177.78vh);
+    height: min(56.25vw, 100vh);
+    transform: translate(-50%, -50%);
+    overflow: hidden;
+    background: #07050d;
+    cursor: none;
+  }
+  #stage canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    image-rendering: pixelated;
+  }
+  #stage::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.16) 0 1px, transparent 1px 3px);
+  }
+  #vignette, #heart, #hurt {
     position: fixed;
     inset: 0;
-    width: 100vw;
-    height: 100vh;
-    display: block;
-    cursor: none;
+    pointer-events: none;
+  }
+  #vignette {
+    z-index: 2;
+    background: radial-gradient(ellipse at center, transparent 50%, rgba(12, 0, 24, 0.8) 100%);
+  }
+  #heart {
+    z-index: 2;
+    opacity: 0;
+    background: radial-gradient(ellipse at center, transparent 55%, rgba(255, 60, 140, 0.8) 100%);
+  }
+  #hurt {
+    z-index: 3;
+    opacity: 0;
+    background: radial-gradient(ellipse at center, transparent 40%, rgba(255, 40, 70, 0.9) 100%);
   }
   #hud {
     position: fixed;
     inset: 0;
     pointer-events: none;
+    z-index: 5;
   }
   #status {
     position: absolute;
@@ -133,9 +175,60 @@
     border-radius: 10px;
     line-height: 1.6;
   }
+  #compass {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 0;
+    height: 0;
+  }
+  #compassArrow {
+    position: absolute;
+    left: -6px;
+    top: -6px;
+    width: 0;
+    height: 0;
+    border-left: 12px solid #7ff7ff;
+    border-top: 6px solid transparent;
+    border-bottom: 6px solid transparent;
+    transform-origin: 6px 6px;
+  }
+  #compassLabel {
+    position: absolute;
+    left: -30px;
+    top: 10px;
+    width: 60px;
+    text-align: center;
+    font-size: 12px;
+    white-space: nowrap;
+    text-shadow: 0 0 4px #000;
+  }
+  #reticle {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 16px;
+    height: 16px;
+    margin: -8px 0 0 -8px;
+    border: 1.5px solid rgba(127, 247, 255, 0.9);
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 6;
+  }
+  #reticle::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 2px;
+    height: 2px;
+    margin: -1px 0 0 -1px;
+    background: #7ff7ff;
+  }
   #screen {
     position: fixed;
     inset: 0;
+    z-index: 10;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -203,7 +296,15 @@
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="MetalHeart game view"></canvas>
+
+<div id="stage">
+  <canvas id="bg" width="640" height="360" aria-hidden="true"></canvas>
+  <canvas id="fx" width="640" height="360" aria-label="MetalHeart game view"></canvas>
+  <div id="compass"><div id="compassArrow"></div><div id="compassLabel"></div></div>
+</div>
+<div id="vignette"></div>
+<div id="heart"></div>
+<div id="hurt"></div>
 
 <div id="hud" aria-hidden="true">
   <div id="status">
@@ -216,8 +317,9 @@
   <div id="fragCount">Memories <span id="fragText">0 / 5</span></div>
   <div id="ability"><span class="key">R</span><span>Echo Pulse</span><span id="abState">ready</span></div>
   <div id="toast"></div>
-  <div id="hint">WASD move · Mouse aim &amp; camera · Left click shard shot<br>Hold Right click walk to cursor · E commune with shrine · R Echo Pulse</div>
+  <div id="hint">WASD move · Mouse aim · Left click shoot · Hold right click to walk<br>E commune with shrine · R Echo Pulse</div>
 </div>
+<div id="reticle" aria-hidden="true"></div>
 
 <div id="screen">
   <div id="panel">
@@ -229,17 +331,15 @@
   </div>
 </div>
 
-<script>
-(() => {
-'use strict';
+<script type="module">
+import * as THREE from 'three';
 
-// ---------- Helpers ----------
+// ================= Helpers =================
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, k) => a + (b - a) * k;
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const $ = id => document.getElementById(id);
-// Stable pseudo-random value from an integer (used for window lighting)
 const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
 // Seeded RNG so the city layout is identical every run
 function rngFrom(seed) {
@@ -251,57 +351,16 @@ function rngFrom(seed) {
   };
 }
 const rnd = rngFrom(20261204);
+// Accepts "r,g,b" or "#hex"
+const colorOf = s => s.startsWith('#') ? new THREE.Color(s) : new THREE.Color(`rgb(${s})`);
 
-// ---------- Canvas ----------
-const canvas = $('game');
-const ctx = canvas.getContext('2d');
-let W = 0, H = 0, DPR = 1;
-function resize() {
-  DPR = Math.min(window.devicePixelRatio || 1, 2);
-  W = window.innerWidth;
-  H = window.innerHeight;
-  canvas.width = Math.floor(W * DPR);
-  canvas.height = Math.floor(H * DPR);
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-}
-window.addEventListener('resize', resize);
-resize();
-
-// ---------- Input ----------
-const keys = {};
-const mouse = { x: W / 2, y: H / 2, down: false, right: false };
-const GAME_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyE', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
-
-window.addEventListener('keydown', e => {
-  if (GAME_KEYS.includes(e.code)) e.preventDefault();
-  if (e.code === 'Enter' && state !== 'playing') { e.preventDefault(); startRun(); return; }
-  keys[e.code] = true;
-  if (e.repeat) return;
-  if (e.code === 'KeyR') castPulse();
-  if (e.code === 'KeyE') interact();
-});
-window.addEventListener('keyup', e => { keys[e.code] = false; });
-window.addEventListener('blur', () => {
-  for (const k in keys) keys[k] = false;
-  mouse.down = false;
-  mouse.right = false;
-});
-window.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
-window.addEventListener('mousedown', e => {
-  mouse.x = e.clientX; mouse.y = e.clientY;
-  if (e.button === 0) mouse.down = true;
-  if (e.button === 2) mouse.right = true;
-});
-window.addEventListener('mouseup', e => {
-  if (e.button === 0) mouse.down = false;
-  if (e.button === 2) mouse.right = false;
-});
-window.addEventListener('contextmenu', e => e.preventDefault());
-
-const mouseWorld = () => ({ x: mouse.x + cam.x, y: mouse.y + cam.y });
-
-// ---------- World constants ----------
-const WORLD = 3200;
+// ================= Constants =================
+const LW = 640, LH = 360;                 // internal "PS2" resolution
+const WORLD = 3200, CELL = 400; // world split into 8x8 fixed-camera rooms
+const CAM_H = 400, CAM_D = 400;           // fixed camera offset from room centre (45 degree pitch)
+const BH = 1.6;                           // building height exaggeration, PS2-style chunky towers
+const ACTOR_SCALE = 2;                    // actors are drawn larger than their collision radius
+const bH = b => b.kind === 'clock' ? b.hgt : b.hgt * BH;
 const SPAWN = { x: 1600, y: 2350 };
 const ZONES = {
   neon:   { x1: 900,  y1: 1000, x2: 2350, y2: 1900, col: '255,60,142' },
@@ -323,9 +382,9 @@ const SHRINE_LINES = [
   'The city exhales. Your wounds close the way old streets heal: slowly, and without asking.'
 ];
 const ENEMY = {
-  drift: { r: 13, hp: 30, spd: 72,  dmg: 12, color: '185,164,255' },
-  wisp:  { r: 11, hp: 20, spd: 60,  dmg: 9,  color: '255,179,71' },
-  mask:  { r: 15, hp: 55, spd: 125, dmg: 16, color: '244,241,255' }
+  drift: { r: 13, hp: 30, spd: 72,  dmg: 12, color: '185,164,255', hover: 24 },
+  wisp:  { r: 11, hp: 20, spd: 60,  dmg: 9,  color: '255,179,71',  hover: 26 },
+  mask:  { r: 15, hp: 55, spd: 125, dmg: 16, color: '244,241,255', hover: 0 }
 };
 const PAL = {
   neon:   { roof: '#3a2450', body: '#1d1230', lit: ['255,64,160', '64,224,255', '255,220,90', '170,90,255'] },
@@ -334,16 +393,13 @@ const PAL = {
   shrine: { roof: '#c9a24a', body: '#5a1b2a', lit: ['255,220,160'] }
 };
 
-// ---------- City generation ----------
+// ================= City layout (2D footprints; heights are 3D only) =================
 const walls = [];   // blocking footprints (buildings, shrines, clock tower)
-const blds = [];    // drawable buildings
+const blds = [];    // building records (drawn in 3D)
 const decor = [];   // non-blocking: lanterns, puddles
 const frags = [];   // memory fragments
 const shrines = [];
 let clockTower = null;
-const stars = Array.from({ length: 140 }, () => ({ x: Math.random(), y: Math.random(), r: Math.random() * 1.4 + 0.3, p: Math.random() * TAU }));
-const rain = Array.from({ length: 120 }, () => ({ x: Math.random(), y: Math.random(), s: 0.6 + Math.random() * 0.6 }));
-const skyLanterns = Array.from({ length: 9 }, () => ({ x: Math.random(), p: Math.random(), s: 0.6 + Math.random() * 0.8 }));
 
 const overlapR = (a, b, pad) => !(a.x + a.w + pad <= b.x || b.x + b.w + pad <= a.x || a.y + a.h + pad <= b.y || b.y + b.h + pad <= a.y);
 function insideAnyWall(x, y, pad = 0) {
@@ -395,24 +451,19 @@ function buildCity() {
   clockTower = { x: 2510, y: 2470, w: 180, h: 180, hgt: 240, kind: 'clock', id: -1 };
   walls.push(clockTower);
 
-  // Shrines
   addShrine(2600, 700);
   addShrine(1000, 560);
   addShrine(1800, 2550);
 
-  // Neon nightlife
   for (let i = 0, n = 0; i < 160 && n < 26; i++) {
     if (placeBuilding(ZONES.neon, 60 + rnd() * 60, 50 + rnd() * 60, 'neon', 60, 140)) n++;
   }
-  // Gothic quarter
   for (let i = 0, n = 0; i < 160 && n < 13; i++) {
     if (placeBuilding(ZONES.gothic, 70 + rnd() * 50, 70 + rnd() * 40, 'gothic', 90, 200)) n++;
   }
-  // Residential lanes (small houses in a grid-ish cluster)
   for (let i = 0, n = 0; i < 200 && n < 22; i++) {
     if (placeBuilding(ZONES.lanes, 56 + rnd() * 14, 48 + rnd() * 12, 'house', 36, 50)) n++;
   }
-  // Scattered houses near shrine and clock district
   for (let i = 0, n = 0; i < 120 && n < 8; i++) {
     if (placeBuilding(ZONES.shrine, 56 + rnd() * 14, 48 + rnd() * 12, 'house', 36, 50)) n++;
   }
@@ -420,11 +471,10 @@ function buildCity() {
     if (placeBuilding(ZONES.clock, 56 + rnd() * 14, 48 + rnd() * 12, 'house', 36, 50)) n++;
   }
 
-  // Lanterns and puddles (non-blocking)
   for (let i = 0; i < 60; i++) {
     const z = rnd() < 0.5 ? ZONES.neon : ZONES.lanes;
     const x = z.x1 + rnd() * (z.x2 - z.x1), y = z.y1 + rnd() * (z.y2 - z.y1);
-    if (!insideAnyWall(x, y, 8)) decor.push({ kind: 'lantern', x, y, ph: rnd() * TAU });
+    if (!insideAnyWall(x, y, 8)) decor.push({ kind: 'lantern', x, y });
   }
   for (let i = 0; i < 30; i++) {
     const z = rnd() < 0.6 ? ZONES.neon : ZONES.gothic;
@@ -432,34 +482,593 @@ function buildCity() {
     if (!insideAnyWall(x, y, 6)) decor.push({ kind: 'puddle', x, y, rx: 20 + rnd() * 30, ry: 7 + rnd() * 7, c: z.col });
   }
 
-  // Memory fragments: one per zone
   const fragZones = [ZONES.neon, ZONES.gothic, ZONES.lanes, ZONES.shrine, ZONES.clock];
   fragZones.forEach((z, i) => {
     for (let k = 0; k < 300; k++) {
       const x = z.x1 + rnd() * (z.x2 - z.x1), y = z.y1 + rnd() * (z.y2 - z.y1);
       if (!insideAnyWall(x, y, 22) && dist(x, y, SPAWN.x, SPAWN.y) > 200) {
-        frags.push({ x, y, lore: FRAG_LORE[i], got: false });
+        frags.push({ x, y, lore: FRAG_LORE[i], got: false, kind: 'frag' });
         break;
       }
     }
   });
-
-  blds.sort((a, b) => (a.y + a.h) - (b.y + b.h));
 }
 
-// ---------- Entities ----------
+// ================= Renderers, textures and materials =================
+const GRID = WORLD / CELL;                     // 8 x 8 fixed-camera rooms
+const stage = $('stage');
+const bgCtx = $('bg').getContext('2d');
+
+// Live pass: low-poly actors and effects, drawn over the painted room plate
+const renderer = new THREE.WebGLRenderer({ canvas: $('fx'), antialias: false, alpha: true });
+renderer.setPixelRatio(1);
+renderer.setSize(LW, LH, false);
+renderer.setClearColor(0x000000, 0);
+
+// Bake pass: used once at boot to paint every room's background
+const bakeRenderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+bakeRenderer.setPixelRatio(1);
+bakeRenderer.setSize(LW, LH, false);
+
+// One fixed camera, moved per room. The bake and the live pass both use it,
+// so actors line up with the painted background pixel for pixel.
+const cam3 = new THREE.PerspectiveCamera(45, LW / LH, 20, 4000);
+function setRoomCamera(rx, ry) {
+  const cx = (rx + 0.5) * CELL, cz = (ry + 0.5) * CELL;
+  cam3.position.set(cx, CAM_H, cz + CAM_D);
+  cam3.lookAt(cx, 0, cz);
+  cam3.updateMatrixWorld();
+}
+// Returns the room index (row * GRID + column) for a world position
+const roomOf = (x, y) => clamp(Math.floor(y / CELL), 0, GRID - 1) * GRID + clamp(Math.floor(x / CELL), 0, GRID - 1);
+
+// World (x, y) maps to 3D (x, height, z = y)
+const mesh = (geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); return m; };
+const lamb = (color, extra = {}) => new THREE.MeshLambertMaterial({ color: colorOf(color), flatShading: true, ...extra });
+const basic = (color, extra = {}) => new THREE.MeshBasicMaterial({ color: colorOf(color), ...extra });
+// Materials created per object are tagged so they can be disposed when the object goes
+const ownMat = m => { m.userData.own = true; return m; };
+
+function paintTex(w, h, draw) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  return tex;
+}
+
+const glowTex = paintTex(64, 64, (g, w, h) => {
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(0.35, 'rgba(255,255,255,0.4)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, w, h);
+});
+const glowMats = new Map();
+function glowSprite(col, size) {
+  let m = glowMats.get(col);
+  if (!m) {
+    m = new THREE.SpriteMaterial({ map: glowTex, color: colorOf(col), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+    glowMats.set(col, m);
+  }
+  const s = new THREE.Sprite(m);
+  s.scale.set(size, size, 1);
+  return s;
+}
+
+const skyTex = paintTex(256, 144, (g, w, h) => {
+  const gr = g.createLinearGradient(0, 0, 0, h);
+  gr.addColorStop(0, '#07040f');
+  gr.addColorStop(0.55, '#1b0b33');
+  gr.addColorStop(0.85, '#3d1044');
+  gr.addColorStop(1, '#5a1648');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, w, h);
+  const mx = w * 0.82, my = h * 0.16;
+  const mg = g.createRadialGradient(mx, my, 3, mx, my, 22);
+  mg.addColorStop(0, 'rgba(255,233,246,1)');
+  mg.addColorStop(0.6, 'rgba(255,200,230,0.5)');
+  mg.addColorStop(1, 'rgba(255,200,230,0)');
+  g.fillStyle = mg;
+  g.fillRect(mx - 22, my - 22, 44, 44);
+  for (let i = 0; i < 70; i++) {
+    g.fillStyle = `rgba(230,220,255,${0.3 + Math.random() * 0.5})`;
+    g.fillRect(Math.random() * w, Math.random() * h * 0.7, 1, 1);
+  }
+});
+
+// Ground painted once for the whole city: zone glows, faint grid, world edge
+const groundTex = paintTex(1024, 1024, (g, w, h) => {
+  const s = w / WORLD;
+  g.fillStyle = '#0d0917';
+  g.fillRect(0, 0, w, h);
+  for (const z of Object.values(ZONES)) {
+    const cx = (z.x1 + z.x2) / 2 * s, cy = (z.y1 + z.y2) / 2 * s;
+    const r = Math.max(z.x2 - z.x1, z.y2 - z.y1) * 0.8 * s;
+    const gr = g.createRadialGradient(cx, cy, 0, cx, cy, r);
+    gr.addColorStop(0, `rgba(${z.col},0.22)`);
+    gr.addColorStop(1, `rgba(${z.col},0)`);
+    g.fillStyle = gr;
+    g.fillRect(0, 0, w, h);
+  }
+  g.strokeStyle = 'rgba(140,90,220,0.12)';
+  g.lineWidth = 1;
+  g.beginPath();
+  for (let x = 0; x <= w; x += 96 * s) { g.moveTo(x, 0); g.lineTo(x, h); }
+  for (let y = 0; y <= h; y += 96 * s) { g.moveTo(0, y); g.lineTo(w, y); }
+  g.stroke();
+  g.strokeStyle = 'rgba(255,60,140,0.6)';
+  g.lineWidth = 4;
+  g.strokeRect(0, 0, w, h);
+});
+
+// Shared geometry and materials
+const SHOT_GEO = new THREE.BoxGeometry(1.6, 1.6, 12);
+const ORB_GEO = new THREE.IcosahedronGeometry(4, 0);
+const EMBER_GEO = new THREE.DodecahedronGeometry(4, 0);
+const FRAG_GEO = new THREE.OctahedronGeometry(7, 0);
+const RING_A = new THREE.RingGeometry(0.97, 1, 64);
+const RING_B = new THREE.RingGeometry(0.8, 0.82, 48);
+const PLANE = new THREE.PlaneGeometry(1, 1);
+const DISC = new THREE.CircleGeometry(1, 16);
+const shadowMat = basic('#000000', { transparent: true, opacity: 0.35, depthWrite: false });
+const shotMat = basic('#7ff7ff');
+const orbMat = basic('#ffd08a');
+const emberMat = basic('#ff9ab8');
+const fragMat = basic('#d8fdff');
+const PART_MAX = 240;
+let partMesh = null;
+let clockView = null;
+const plates = [];   // one painted 640x360 background per room
+
+function addLights(scene) {
+  scene.add(new THREE.AmbientLight('#8a7ab8', 1.5));
+  const sun = new THREE.DirectionalLight('#ffd6f0', 1.3);
+  sun.position.set(-400, 900, 500);
+  scene.add(sun);
+}
+const bakeScene = new THREE.Scene();
+bakeScene.background = skyTex;
+addLights(bakeScene);
+const overlay = new THREE.Scene();
+addLights(overlay);
+
+// ================= Static city geometry (baked) =================
+function facadeTex(b) {
+  const p = PAL[b.kind];
+  const cols = Math.max(1, Math.round(b.w / 14));
+  const rows = Math.max(1, Math.round(b.hgt / 16));
+  return paintTex(128, 128, (g, w, h) => {
+    g.fillStyle = p.body;
+    g.fillRect(0, 0, w, h);
+    const cw = w / cols, ch = h / rows;
+    for (let i = 0; i < cols; i++) {
+      for (let j = 0; j < rows; j++) {
+        const seed = b.id * 97 + i * 13 + j * 31;
+        g.fillStyle = hash(seed) < 0.42 ? '#0a0612' : `rgb(${p.lit[Math.floor(hash(seed + 3) * p.lit.length)]})`;
+        g.fillRect(i * cw + cw * 0.25, j * ch + ch * 0.25, cw * 0.5, ch * 0.5);
+      }
+    }
+    if (b.kind === 'neon') {
+      g.fillStyle = `rgb(${b.sign})`;
+      g.fillRect(6, h - 20, w - 12, 12);
+    }
+    if (b.kind === 'house' && hash(b.id + 7) > 0.85) {
+      g.fillStyle = '#f0f0ff';
+      g.beginPath(); g.arc(w / 2, h * 0.35, 9, 0, TAU); g.fill();
+      g.fillStyle = '#0b0814';
+      g.beginPath(); g.arc(w / 2, h * 0.35, 4, 0, TAU); g.fill();
+    }
+  });
+}
+
+function buildingMesh(b) {
+  const p = PAL[b.kind];
+  const hh = bH(b);
+  const cx = b.x + b.w / 2, cz = b.y + b.h / 2;
+  const g = new THREE.Group();
+  const side = lamb(p.body), roof = lamb(p.roof), under = lamb('#0c0716');
+  const front = new THREE.MeshLambertMaterial({ map: facadeTex(b), flatShading: true });
+  // BoxGeometry face order: +x, -x, +y (top), -y, +z (front, faces camera), -z
+  const body = new THREE.Mesh(new THREE.BoxGeometry(b.w, hh, b.h), [side, side, roof, under, front, side]);
+  body.position.set(cx, hh / 2, cz);
+  g.add(body);
+
+  // Painted ground shadow, offset back and to the right
+  const sh = mesh(new THREE.PlaneGeometry(b.w + 12, b.h + 12), basic('#000000', { transparent: true, opacity: 0.3, depthWrite: false }), cx + 9, 0.2, cz + 7);
+  sh.rotation.x = -Math.PI / 2;
+  g.add(sh);
+
+  if (b.kind === 'house' || b.kind === 'shrine') {
+    const peak = b.kind === 'house' ? 26 : 18;
+    const cone = mesh(new THREE.ConeGeometry(Math.max(b.w, b.h) / 2 * Math.SQRT2, peak, 4), lamb(p.roof), cx, hh + peak / 2, cz);
+    cone.rotation.y = Math.PI / 4;
+    g.add(cone);
+  }
+  if (b.kind === 'gothic') {
+    const sp = 50 + b.w * 0.5;
+    const spire = mesh(new THREE.ConeGeometry(b.w / 2 * Math.SQRT2 * 0.8, sp, 4), lamb('#2e2958'), cx, hh + sp / 2, cz);
+    spire.rotation.y = Math.PI / 4;
+    g.add(spire);
+    g.add(mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), basic('#000000'), cx, hh + sp, cz));
+    const tip = glowSprite('127,247,255', 26);
+    tip.position.set(cx, hh + sp, cz);
+    g.add(tip);
+  }
+  if (b.kind === 'neon') {
+    const sign = glowSprite(b.sign, b.w * 1.1);
+    sign.position.set(cx, 10, b.y + b.h + 6);
+    g.add(sign);
+  }
+  return g;
+}
+
+function clockBakeGroup() {
+  const c = clockTower;
+  const cx = c.x + c.w / 2, cz = c.y + c.h / 2, fz = c.y + c.h;
+  const g = new THREE.Group();
+  const side = lamb('#231c38'), roof = lamb('#3a3160');
+  const body = new THREE.Mesh(new THREE.BoxGeometry(c.w, c.hgt, c.h), [side, side, roof, lamb('#0c0716'), roof, side]);
+  body.position.set(cx, c.hgt / 2, cz);
+  g.add(body);
+  const spire = mesh(new THREE.ConeGeometry(c.w / 2 * Math.SQRT2 * 0.85, 150, 4), lamb('#2e2958'), cx, c.hgt + 75, cz);
+  spire.rotation.y = Math.PI / 4;
+  g.add(spire);
+  // Dial and door are painted; the hands are live (see makeClockView)
+  g.add(mesh(new THREE.CircleGeometry(40, 20), basic('#f3e6ff'), cx, 180, fz + 0.5));
+  g.add(mesh(new THREE.RingGeometry(40, 46, 20), basic('#241a3a'), cx, 180, fz + 0.6));
+  g.add(mesh(new THREE.PlaneGeometry(32, 26), basic('#1a1428'), cx, 13, fz + 0.5));
+  return g;
+}
+
+function toriiGroup(cx, cy) {
+  const g = new THREE.Group();
+  const red = lamb('#c4262e'), dark = lamb('#1a0a10');
+  g.add(mesh(new THREE.BoxGeometry(6, 52, 6), red, cx - 34, 26, cy));
+  g.add(mesh(new THREE.BoxGeometry(6, 52, 6), red, cx + 34, 26, cy));
+  g.add(mesh(new THREE.BoxGeometry(84, 7, 8), red, cx, 50, cy));
+  g.add(mesh(new THREE.BoxGeometry(94, 5, 10), dark, cx, 56, cy));
+  return g;
+}
+
+function decorGroup(d) {
+  const g = new THREE.Group();
+  if (d.kind === 'lantern') {
+    g.add(mesh(new THREE.IcosahedronGeometry(3.5, 0), basic('#ff7a5c'), d.x, 14, d.y));
+    g.add(glowSprite('255,120,90', 46));
+    g.children[g.children.length - 1].position.set(d.x, 14, d.y);
+  } else {
+    const pud = mesh(DISC, basic(`rgb(${d.c})`, { transparent: true, opacity: 0.12, depthWrite: false }), d.x, 0.3, d.y);
+    pud.rotation.x = -Math.PI / 2;
+    pud.scale.set(d.rx, d.ry, 1);
+    g.add(pud);
+  }
+  return g;
+}
+
+function buildBakedWorld() {
+  const ground = mesh(new THREE.PlaneGeometry(WORLD, WORLD), new THREE.MeshBasicMaterial({ map: groundTex }), WORLD / 2, 0, WORLD / 2);
+  ground.rotation.x = -Math.PI / 2;
+  bakeScene.add(ground);
+  for (const b of blds) bakeScene.add(buildingMesh(b));
+  bakeScene.add(clockBakeGroup());
+  for (const s of shrines) bakeScene.add(toriiGroup(s.cx, s.cy));
+  for (const d of decor) bakeScene.add(decorGroup(d));
+
+  // Bake every room once. Each plate is a flat 2D image, like a PS2 pre-rendered background.
+  for (let i = 0; i < GRID * GRID; i++) {
+    setRoomCamera(i % GRID, Math.floor(i / GRID));
+    bakeRenderer.render(bakeScene, cam3);
+    const c = document.createElement('canvas');
+    c.width = LW; c.height = LH;
+    c.getContext('2d').drawImage(bakeRenderer.domElement, 0, 0);
+    plates.push(c);
+  }
+}
+
+// ================= Live overlay: occluders, actors and effects =================
+function buildOverlay() {
+  // Invisible depth-only boxes: they hide actors standing behind buildings
+  const occluderMat = new THREE.MeshBasicMaterial({ colorWrite: false });
+  for (const b of [...blds, clockTower]) {
+    const hh = bH(b);
+    const o = mesh(new THREE.BoxGeometry(b.w, hh, b.h), occluderMat, b.x + b.w / 2, hh / 2, b.y + b.h / 2);
+    o.renderOrder = -10;   // write depth before any actor draws
+    overlay.add(o);
+  }
+  clockView = makeClockView();
+  overlay.add(clockView.root);
+  kona = makeKona();
+  overlay.add(kona.root);
+
+  partMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), basic('#ffffff'), PART_MAX);
+  partMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  partMesh.frustumCulled = false;
+  overlay.add(partMesh);
+}
+
+function makeClockView() {
+  const c = clockTower;
+  const cx = c.x + c.w / 2, cz = c.y + c.h / 2, fz = c.y + c.h + 1.5;
+  const root = new THREE.Group();
+  const hourPivot = new THREE.Group();
+  hourPivot.position.set(cx, 180, fz);
+  hourPivot.add(mesh(new THREE.BoxGeometry(3, 22, 1.5), basic('#241a3a'), 0, 9, 0));
+  root.add(hourPivot);
+  const minPivot = new THREE.Group();
+  minPivot.position.set(cx, 180, fz);
+  minPivot.add(mesh(new THREE.BoxGeometry(2, 32, 1.5), basic('#241a3a'), 0, 14, 0));
+  root.add(minPivot);
+  const beam = mesh(new THREE.CylinderGeometry(30, 30, 900, 8, 1, true),
+    ownMat(basic('#7ff7ff', { transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })),
+    cx, c.hgt + 450, cz);
+  root.add(beam);
+  const door = glowSprite('127,247,255', 90);
+  door.position.set(cx, 14, fz);
+  root.add(door);
+  return { root, hourPivot, minPivot, beam, door };
+}
+
+function makeKona() {
+  const root = new THREE.Group();
+  const cloth = ownMat(lamb('#e9dcff'));
+  const skin = lamb('#f2d6c4');
+  const hair = lamb('#16122a');
+  const ribbon = lamb('#7ff7ff', { emissive: colorOf('#1e6a70') });
+  const eye = basic('#0b0814');
+  // Local forward is +X. Body is a 6-sided cylinder, head and hair are low-poly icosahedra.
+  root.add(mesh(new THREE.CylinderGeometry(7, 9, 22, 6), cloth, 0, 11, 0));
+  root.add(mesh(new THREE.IcosahedronGeometry(7.5, 0), skin, 0, 30, 0));
+  root.add(mesh(new THREE.IcosahedronGeometry(8.2, 0), hair, -2.5, 31.5, 0));
+  root.add(mesh(new THREE.BoxGeometry(3, 3, 3), ribbon, -7.5, 30, 0));
+  root.add(mesh(new THREE.BoxGeometry(1, 2, 1.6), eye, 7.2, 31, 3.2));
+  root.add(mesh(new THREE.BoxGeometry(1, 2, 1.6), eye, 7.2, 31, -3.2));
+  root.add(shadow(12));
+  root.scale.setScalar(ACTOR_SCALE);
+  const aura = glowSprite('127,247,255', 64);
+  aura.position.y = 18;
+  root.add(aura);
+  return { root, cloth, aura };
+}
+
+function shadow(r) {
+  const m = new THREE.Mesh(DISC, shadowMat);
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 0.6;
+  m.scale.setScalar(r);
+  return m;
+}
+
+function makeEnemyView(e) {
+  const root = new THREE.Group();
+  const def = ENEMY[e.type];
+  const mat = ownMat(lamb(def.color));
+  const base = e.type === 'wisp' ? [0.6, 0.33, 0.09] : [0, 0, 0];
+  mat.emissive.setRGB(base[0], base[1], base[2]);
+  const eye = basic('#120c24');
+  const v = { root, mat, base, body: null, core: null, fill: null, bar: null };
+
+  if (e.type === 'drift') {
+    v.body = mesh(new THREE.IcosahedronGeometry(13, 0), mat, 0, 24, 0);
+    v.body.scale.set(1, 0.85, 1);
+    root.add(v.body);
+    const tail = mesh(new THREE.ConeGeometry(7, 22, 5), mat, 0, 13, 0);
+    tail.rotation.x = Math.PI;
+    root.add(tail);
+    root.add(mesh(new THREE.BoxGeometry(2.5, 2.5, 1.5), eye, -4, 26, 11));
+    root.add(mesh(new THREE.BoxGeometry(2.5, 2.5, 1.5), eye, 4, 26, 11));
+  } else if (e.type === 'wisp') {
+    v.core = mesh(new THREE.OctahedronGeometry(10, 0), mat, 0, 26, 0);
+    root.add(v.core);
+    root.add(mesh(new THREE.IcosahedronGeometry(3, 0), basic('#fff6e0'), 0, 26, 0));
+    const gl = glowSprite('255,179,71', 60);
+    gl.position.y = 26;
+    root.add(gl);
+  } else {
+    v.body = mesh(new THREE.BoxGeometry(18, 26, 12), mat, 0, 13, 0);
+    root.add(v.body);
+    root.add(mesh(new THREE.BoxGeometry(12, 3, 1), basic('#ff2d55'), 0, 22, 6.6));
+    root.add(mesh(new THREE.BoxGeometry(3, 3, 1), eye, -4, 15, 6.6));
+    root.add(mesh(new THREE.BoxGeometry(3, 3, 1), eye, 4, 15, 6.6));
+  }
+  root.add(shadow(def.r + 2));
+  root.scale.setScalar(ACTOR_SCALE);
+
+  // Health bar, billboarded to the camera each frame
+  const bar = new THREE.Group();
+  bar.position.y = 40;
+  bar.scale.setScalar(1 / ACTOR_SCALE);
+  const barBg = mesh(PLANE, ownMat(basic('#000000', { transparent: true, opacity: 0.6, depthWrite: false })));
+  barBg.scale.set(26, 3, 1);
+  const fill = mesh(PLANE, ownMat(basic('#ff4d6d')), 0, 0, 0.1);
+  fill.scale.set(26, 3, 1);
+  bar.add(barBg, fill);
+  root.add(bar);
+  v.bar = bar;
+  v.fill = fill;
+  return v;
+}
+
+function makeShotView() {
+  const root = new THREE.Group();
+  root.add(mesh(SHOT_GEO, shotMat));
+  const gl = glowSprite('127,247,255', 14);
+  root.add(gl);
+  return { root };
+}
+
+function makeOrbView() {
+  const root = new THREE.Group();
+  root.add(mesh(ORB_GEO, orbMat));
+  root.add(glowSprite('255,170,80', 24));
+  return { root };
+}
+
+function makeEmberView() {
+  const root = new THREE.Group();
+  root.add(mesh(EMBER_GEO, emberMat));
+  root.add(glowSprite('255,120,170', 28));
+  return { root };
+}
+
+function makeFragView() {
+  const root = new THREE.Group();
+  root.add(mesh(FRAG_GEO, fragMat, 0, 14, 0));
+  const gl = glowSprite('127,247,255', 46);
+  gl.position.y = 14;
+  root.add(gl);
+  return { root };
+}
+
+function makePulseView() {
+  const root = new THREE.Group();
+  const mA = ownMat(basic('#7ff7ff', { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+  const mB = ownMat(basic('#ff40a0', { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+  const a = mesh(RING_A, mA);
+  a.rotation.x = -Math.PI / 2;
+  const b = mesh(RING_B, mB);
+  b.rotation.x = -Math.PI / 2;
+  root.add(a, b);
+  return { root, mA, mB };
+}
+
+// Enemies are built with their hover height baked in; only bob, squash and bars animate
+function syncEnemy(e, v) {
+  v.root.position.set(e.x, 0, e.y);
+  if (v.body && e.type === 'drift') v.body.position.y = 24 + Math.sin(t * 5 + e.x) * 2;
+  if (v.core) { v.core.rotation.y = t * 2; v.core.rotation.x = t * 1.3; }
+  if (v.body && e.type === 'mask') v.body.scale.set(1, e.lunge > 0 ? 0.85 : 1, 1);
+  const f = e.flash > 0 ? 1 : 0;
+  v.mat.emissive.setRGB(v.base[0] + f, v.base[1] + f, v.base[2] + f);
+  v.bar.visible = e.hp < e.hpMax;
+  v.bar.quaternion.copy(cam3.quaternion);
+  const frac = Math.max(0, e.hp / e.hpMax);
+  v.fill.scale.x = 26 * frac;
+  v.fill.position.x = -13 + 13 * frac;
+}
+
+const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
+const _q = new THREE.Quaternion(), _c = new THREE.Color();
+function syncParticles() {
+  for (let i = 0; i < PART_MAX; i++) {
+    const p = parts[i];
+    if (p) {
+      const k = Math.max(0, p.life / p.max);
+      _m.compose(_p.set(p.x, p.h, p.y), _q, _s.setScalar(Math.max(0.001, p.size * 2 * k)));
+      partMesh.setColorAt(i, _c.copy(p.col));
+    } else {
+      _m.compose(_p.set(0, 0, 0), _q, _s.setScalar(0));
+    }
+    partMesh.setMatrixAt(i, _m);
+  }
+  partMesh.instanceMatrix.needsUpdate = true;
+  if (partMesh.instanceColor) partMesh.instanceColor.needsUpdate = true;
+}
+
+// Create a view on first use; the view lives on the game object
+const VIEW_MAKERS = {
+  drift: e => makeEnemyView(e), wisp: e => makeEnemyView(e), mask: e => makeEnemyView(e),
+  shot: () => makeShotView(), orb: () => makeOrbView(), ember: () => makeEmberView(),
+  pulse: () => makePulseView(), frag: () => makeFragView()
+};
+function viewOf(obj) {
+  if (!obj.view) {
+    obj.view = VIEW_MAKERS[obj.kind](obj);
+    overlay.add(obj.view.root);
+  }
+  return obj.view;
+}
+function dropView(obj) {
+  const v = obj.view;
+  if (!v) return;
+  overlay.remove(v.root);
+  v.root.traverse(o => { if (o.material && o.material.userData.own) o.material.dispose(); });
+  obj.view = null;
+}
+// Keep only items passing keep(); drop the views of the rest
+function prune(arr, keep) {
+  let w = 0;
+  for (const it of arr) {
+    if (keep(it)) arr[w++] = it;
+    else dropView(it);
+  }
+  arr.length = w;
+}
+
+// ================= Gameplay state =================
 let state = 'title';
-let t = 0;               // global visual time
-let elapsed = 0;         // run time
+let t = 0;
+let elapsed = 0;
 let kills = 0;
 let collected = 0;
 let spawnCd = 2;
 let shake = 0;
 let toastTimer = 0;
-let P;
-const cam = { x: 0, y: 0 };
-let enemies = [], shots = [], eshots = [], pulses = [], parts = [], embers = [];
+let P = null;
+let kona = null;
+let curRoom = -1;
+const enemies = [], shots = [], eshots = [], pulses = [], embers = [];
+let parts = [];
 
+// ================= Input =================
+const keys = {};
+const mouse = { cx: window.innerWidth / 2, cy: window.innerHeight / 2, down: false, right: false };
+const GAME_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyE', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+
+window.addEventListener('keydown', e => {
+  if (GAME_KEYS.includes(e.code)) e.preventDefault();
+  if (e.code === 'Enter' && state !== 'playing') { e.preventDefault(); startRun(); return; }
+  keys[e.code] = true;
+  if (e.repeat) return;
+  if (e.code === 'KeyR') castPulse();
+  if (e.code === 'KeyE') interact();
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+window.addEventListener('blur', () => {
+  for (const k in keys) keys[k] = false;
+  mouse.down = false;
+  mouse.right = false;
+});
+window.addEventListener('mousemove', e => { mouse.cx = e.clientX; mouse.cy = e.clientY; });
+window.addEventListener('mousedown', e => {
+  mouse.cx = e.clientX; mouse.cy = e.clientY;
+  if (e.button === 0) mouse.down = true;
+  if (e.button === 2) mouse.right = true;
+});
+window.addEventListener('mouseup', e => {
+  if (e.button === 0) mouse.down = false;
+  if (e.button === 2) mouse.right = false;
+});
+window.addEventListener('contextmenu', e => e.preventDefault());
+
+// Mouse aim: ray from the fixed room camera onto the ground plane (y = 0)
+const ray = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const hitPt = new THREE.Vector3();
+function aimPoint() {
+  const r = stage.getBoundingClientRect();
+  ndc.set(((mouse.cx - r.left) / r.width) * 2 - 1, -((mouse.cy - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ndc, cam3);
+  return ray.ray.intersectPlane(floorPlane, hitPt) ? { x: hitPt.x, y: hitPt.z } : null;
+}
+
+// Swap the painted plate and camera when Kona enters a new room (PS2-style camera cut)
+function syncRoom() {
+  const room = roomOf(P.x, P.y);
+  if (room !== curRoom) {
+    curRoom = room;
+    bgCtx.drawImage(plates[room], 0, 0);
+  }
+  setRoomCamera(room % GRID, Math.floor(room / GRID));
+}
+
+// ================= Entities =================
 function makePlayer() {
   return {
     x: SPAWN.x, y: SPAWN.y, r: 14,
@@ -473,18 +1082,20 @@ function makePlayer() {
 function makeEnemy(type, x, y) {
   const b = ENEMY[type];
   return {
-    type, x, y, ...b,
+    kind: type, type, x, y, ...b,
     hpMax: b.hp, alive: true,
     flash: 0, stun: 0, kt: 0, kx: 0, ky: 0,
     touchCd: 0, shootCd: 1.2 + Math.random(),
-    lunge: 0, lungeCd: 1 + Math.random(), lx: 0, ly: 0
+    lunge: 0, lungeCd: 1 + Math.random(), lx: 0, ly: 0,
+    view: null
   };
 }
 
 function spawnEnemy() {
   for (let tries = 0; tries < 14; tries++) {
+    // Spawn just outside the current room camera, so enemies walk into frame
     const a = Math.random() * TAU;
-    const d = Math.max(W, H) * 0.55 + 60 + Math.random() * 140;
+    const d = 560 + Math.random() * 120;
     const x = P.x + Math.cos(a) * d, y = P.y + Math.sin(a) * d;
     if (x < 30 || y < 30 || x > WORLD - 30 || y > WORLD - 30) continue;
     if (circleHitsWalls(x, y, 18)) continue;
@@ -498,11 +1109,14 @@ function spawnEnemy() {
 }
 
 function burst(x, y, color, n) {
-  for (let i = 0; i < n; i++) {
+  const col = colorOf(color);
+  for (let i = 0; i < n && parts.length < PART_MAX; i++) {
     const a = Math.random() * TAU, s = 40 + Math.random() * 160;
     parts.push({
-      x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s,
-      life: 0.5 + Math.random() * 0.4, max: 0.9, color,
+      x, y, h: 8,
+      vx: Math.cos(a) * s, vy: Math.sin(a) * s,
+      vh: 60 + Math.random() * 140,
+      life: 0.5 + Math.random() * 0.4, max: 0.9, col,
       size: 1.5 + Math.random() * 2.5
     });
   }
@@ -517,7 +1131,7 @@ function hurtEnemy(e, n) {
     e.alive = false;
     kills++;
     burst(e.x, e.y, e.color, 14);
-    if (Math.random() < 0.25) embers.push({ x: e.x, y: e.y, t: 0, taken: false });
+    if (Math.random() < 0.25) embers.push({ x: e.x, y: e.y, t: 0, taken: false, kind: 'ember' });
   }
 }
 
@@ -578,7 +1192,7 @@ function updateEnemy(e, dt) {
     e.shootCd -= dt;
     if (e.shootCd <= 0 && d < 560) {
       e.shootCd = 2.4;
-      eshots.push({ x: e.x, y: e.y, vx: ux * 200, vy: uy * 200, life: 3, dmg: 9 });
+      eshots.push({ x: e.x, y: e.y, vx: ux * 200, vy: uy * 200, life: 3, dmg: 9, kind: 'orb' });
     }
   } else {
     // Mask: slow stalk, then a fast lunge
@@ -603,14 +1217,14 @@ function updateEnemy(e, dt) {
   }
 }
 
-// ---------- Player actions ----------
+// ================= Player actions =================
 function fireShard() {
   P.shotCd = 0.2;
   const a = P.face;
   shots.push({
     x: P.x + Math.cos(a) * 18, y: P.y + Math.sin(a) * 18,
     vx: Math.cos(a) * 560, vy: Math.sin(a) * 560,
-    life: 1.0, dmg: 14
+    life: 1.0, dmg: 14, kind: 'shot'
   });
 }
 
@@ -621,7 +1235,7 @@ function castPulse() {
   P.pulseCd = 6;
   P.en -= 30;
   shake = 4;
-  pulses.push({ x: P.x, y: P.y, t: 0, life: 0.6, max: 290, r: 0, hit: new Set() });
+  pulses.push({ x: P.x, y: P.y, t: 0, life: 0.6, max: 290, r: 0, hit: new Set(), kind: 'pulse' });
   burst(P.x, P.y, '127,247,255', 18);
 }
 
@@ -651,14 +1265,14 @@ function collectFragment(f) {
   }
 }
 
-// ---------- Flow ----------
+// ================= Screens and flow =================
 const CFG = {
   title: {
     h1: 'METALHEART',
     h2: 'Kona Fields · a city that never quite is',
     body: 'The city is awake, and its streets remember you even when you do not remember them. Gather five memories, restore your name, and reach the clock tower before the night runs out.',
     btn: 'Enter the City',
-    controls: 'WASD move · Mouse aim & camera · Left click shoot · Right click hold to walk toward cursor · R Echo Pulse · E shrine'
+    controls: 'WASD move · Mouse aim · Left click shoot · Right click hold to walk toward cursor · R Echo Pulse · E shrine'
   },
   over: {
     h1: 'Game Over',
@@ -693,15 +1307,20 @@ function showToast(msg, ms) {
   toastTimer = ms / 1000;
 }
 
+// Return every live view to the pool, then reset all game state
+function clearEntities() {
+  for (const arr of [enemies, shots, eshots, pulses, embers]) prune(arr, () => false);
+  parts = [];
+}
+
 function startRun() {
+  clearEntities();
   P = makePlayer();
-  enemies = []; shots = []; eshots = []; pulses = []; parts = []; embers = [];
   frags.forEach(f => { f.got = false; });
   shrines.forEach(s => { s.lastUsed = -999; s.line = 0; });
   collected = 0; kills = 0; elapsed = 0; spawnCd = 2; shake = 0;
-  cam.x = clamp(P.x - W / 2, 0, Math.max(0, WORLD - W));
-  cam.y = clamp(P.y - H / 2, 0, Math.max(0, WORLD - H));
   state = 'playing';
+  syncRoom();
   $('screen').classList.add('hidden');
   showToast('Kona wakes in MetalHeart. Something here is waiting to be remembered.', 5000);
 }
@@ -720,21 +1339,10 @@ function winGame() {
 
 $('btn').addEventListener('click', startRun);
 
-// ---------- Update ----------
-function updateCamera(dt) {
-  const ox = clamp((mouse.x - W / 2) * 0.22, -170, 170);
-  const oy = clamp((mouse.y - H / 2) * 0.22, -120, 120);
-  const tx = clamp(P.x - W / 2 + ox, 0, Math.max(0, WORLD - W));
-  const ty = clamp(P.y - H / 2 + oy, 0, Math.max(0, WORLD - H));
-  const k = 1 - Math.pow(0.0025, dt);
-  cam.x += (tx - cam.x) * k;
-  cam.y += (ty - cam.y) * k;
-}
-
+// ================= Update =================
 function update(dt) {
   elapsed += dt;
 
-  // Timers
   P.shotCd = Math.max(0, P.shotCd - dt);
   P.pulseCd = Math.max(0, P.pulseCd - dt);
   P.inv = Math.max(0, P.inv - dt);
@@ -746,16 +1354,18 @@ function update(dt) {
     if (toastTimer <= 0) $('toast').classList.remove('show');
   }
 
-  // Movement: WASD, or hold right mouse to walk toward the cursor
+  // Movement: WASD on the ground plane (W is up-screen), or hold right mouse to walk toward the cursor
   let mx = 0, my = 0;
   if (keys.KeyW || keys.ArrowUp) my -= 1;
   if (keys.KeyS || keys.ArrowDown) my += 1;
   if (keys.KeyA || keys.ArrowLeft) mx -= 1;
   if (keys.KeyD || keys.ArrowRight) mx += 1;
   if (mouse.right) {
-    const m = mouseWorld();
-    const dx = m.x - P.x, dy = m.y - P.y, d = Math.hypot(dx, dy);
-    if (d > 12) { mx += dx / d; my += dy / d; }
+    const a = aimPoint();
+    if (a) {
+      const dx = a.x - P.x, dy = a.y - P.y, d = Math.hypot(dx, dy);
+      if (d > 12) { mx += dx / d; my += dy / d; }
+    }
   }
   const ml = Math.hypot(mx, my);
   if (ml > 0) { mx /= ml; my /= ml; }
@@ -764,13 +1374,12 @@ function update(dt) {
   P.y += my * speed * dt;
   P.step += ml * dt * 9;
   resolveCircle(P);
+  syncRoom();
 
-  // Aim and shoot
-  const m = mouseWorld();
-  P.face = Math.atan2(m.y - P.y, m.x - P.x);
+  // Aim at the ground point under the cursor
+  const a = aimPoint() || { x: P.x + Math.cos(P.face) * 100, y: P.y + Math.sin(P.face) * 100 };
+  P.face = Math.atan2(a.y - P.y, a.x - P.x);
   if (mouse.down && P.shotCd <= 0) fireShard();
-
-  updateCamera(dt);
 
   // Spawning
   spawnCd -= dt;
@@ -784,13 +1393,13 @@ function update(dt) {
   for (const e of enemies) updateEnemy(e, dt);
   for (let i = 0; i < enemies.length; i++) {
     for (let j = i + 1; j < enemies.length; j++) {
-      const a = enemies[i], b = enemies[j];
-      const dx = a.x - b.x, dy = a.y - b.y, d = Math.hypot(dx, dy);
-      const min = a.r + b.r;
+      const A = enemies[i], B = enemies[j];
+      const dx = A.x - B.x, dy = A.y - B.y, d = Math.hypot(dx, dy);
+      const min = A.r + B.r;
       if (d > 0 && d < min) {
         const p = (min - d) / 2;
-        a.x += dx / d * p; a.y += dy / d * p;
-        b.x -= dx / d * p; b.y -= dy / d * p;
+        A.x += dx / d * p; A.y += dy / d * p;
+        B.x -= dx / d * p; B.y -= dy / d * p;
       }
     }
   }
@@ -810,7 +1419,8 @@ function update(dt) {
     }
     if (s.life > 0 && insideAnyWall(s.x, s.y)) s.life = 0;
   }
-  shots = shots.filter(s => s.life > 0);
+  prune(shots, s => s.life > 0);
+  prune(enemies, e => e.alive);
 
   // Echo Pulse rings
   for (const p of pulses) {
@@ -829,7 +1439,7 @@ function update(dt) {
       }
     }
   }
-  pulses = pulses.filter(p => p.t < p.life);
+  prune(pulses, p => p.t < p.life);
 
   // Enemy orbs
   for (const s of eshots) {
@@ -843,9 +1453,9 @@ function update(dt) {
       s.life = 0;
     }
   }
-  eshots = eshots.filter(s => s.life > 0);
+  prune(eshots, s => s.life > 0);
 
-  // Embers (health drops)
+  // Health embers
   for (const em of embers) {
     em.t += dt;
     if (dist(P.x, P.y, em.x, em.y) < 28) {
@@ -854,528 +1464,105 @@ function update(dt) {
       burst(em.x, em.y, '255,150,120', 8);
     }
   }
-  embers = embers.filter(em => !em.taken && em.t < 12);
+  prune(embers, em => !em.taken && em.t < 12);
 
   // Memory fragments
   for (const f of frags) {
     if (!f.got && dist(P.x, P.y, f.x, f.y) < 30) collectFragment(f);
   }
 
-  // Goal: clock tower after all memories are gathered
+  // Goal: clock tower once all memories are gathered
   if (collected === frags.length) {
     const cx = clockTower.x + clockTower.w / 2, cy = clockTower.y + clockTower.h / 2;
     if (dist(P.x, P.y, cx, cy) < 150) { winGame(); return; }
   }
 
-  // Particles
   for (const p of parts) {
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     p.vx *= 0.92; p.vy *= 0.92;
+    p.vh -= 500 * dt;
+    p.h += p.vh * dt;
+    if (p.h < 0) { p.h = 0; p.vh *= -0.3; }
     p.life -= dt;
   }
   parts = parts.filter(p => p.life > 0);
 
-  enemies = enemies.filter(e => e.alive);
-
-  if (P.hp <= 0) { gameOver(); }
+  if (P.hp <= 0) gameOver();
 }
 
-// ---------- Rendering helpers ----------
-function glow(x, y, r, rgb, a) {
-  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-  g.addColorStop(0, `rgba(${rgb},${a})`);
-  g.addColorStop(1, `rgba(${rgb},0)`);
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, TAU);
-  ctx.fill();
-}
-
-function drawSky() {
-  const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#07040f');
-  g.addColorStop(0.55, '#1b0b33');
-  g.addColorStop(0.85, '#3d1044');
-  g.addColorStop(1, '#5a1648');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
-
-  // Moon
-  const mx = W * 0.82, my = H * 0.16;
-  glow(mx, my, 140, '255,200,230', 0.22);
-  ctx.fillStyle = '#ffe9f6';
-  ctx.beginPath(); ctx.arc(mx, my, 34, 0, TAU); ctx.fill();
-
-  // Stars
-  for (const s of stars) {
-    const a = 0.35 + 0.35 * Math.sin(t * 2 + s.p);
-    ctx.fillStyle = `rgba(230,220,255,${a})`;
-    ctx.beginPath(); ctx.arc(s.x * W, s.y * H * 0.7, s.r, 0, TAU); ctx.fill();
-  }
-
-  // Drifting sky lanterns
-  for (const l of skyLanterns) {
-    const y = H + 30 - ((t * 14 * l.s + l.p * (H + 60)) % (H + 60));
-    const x = l.x * W + Math.sin(t * 0.8 + l.p * 10) * 18;
-    glow(x, y, 26, '255,150,90', 0.35);
-    ctx.fillStyle = 'rgba(255,170,110,0.85)';
-    ctx.beginPath(); ctx.arc(x, y, 4, 0, TAU); ctx.fill();
-  }
-
-  // Horizon haze
-  glow(W * 0.5, H, W * 0.7, '255,60,150', 0.16);
-}
-
-function drawGround() {
-  ctx.fillStyle = '#0d0917';
-  ctx.fillRect(0, 0, WORLD, WORLD);
-
-  // Zone tints
-  for (const z of Object.values(ZONES)) {
-    const cx = (z.x1 + z.x2) / 2, cy = (z.y1 + z.y2) / 2;
-    glow(cx, cy, Math.max(z.x2 - z.x1, z.y2 - z.y1) * 0.8, z.col, 0.12);
-  }
-
-  // Grid (only the visible part)
-  const gs = 96;
-  const x0 = Math.floor(cam.x / gs) * gs, y0 = Math.floor(cam.y / gs) * gs;
-  const x1 = cam.x + W, y1 = cam.y + H;
-  ctx.strokeStyle = 'rgba(140,90,220,0.08)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let x = x0; x <= x1; x += gs) { ctx.moveTo(x, y0); ctx.lineTo(x, y1); }
-  for (let y = y0; y <= y1; y += gs) { ctx.moveTo(x0, y); ctx.lineTo(x1, y); }
-  ctx.stroke();
-
-  // Edge of the city
-  ctx.strokeStyle = 'rgba(255,60,140,0.4)';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(0, 0, WORLD, WORLD);
-}
-
-function drawDecor() {
-  for (const d of decor) {
-    if (d.kind === 'puddle') {
-      ctx.fillStyle = `rgba(${d.c},0.10)`;
-      ctx.beginPath(); ctx.ellipse(d.x, d.y, d.rx, d.ry, 0, 0, TAU); ctx.fill();
-    } else if (d.kind === 'lantern') {
-      const f = 0.7 + 0.3 * Math.sin(t * 5 + d.ph);
-      glow(d.x, d.y, 46, '255,120,90', 0.35 * f);
-      ctx.fillStyle = '#ff7a5c';
-      ctx.beginPath(); ctx.arc(d.x, d.y, 5, 0, TAU); ctx.fill();
-    }
-  }
-}
-
-function drawTorii(cx, cy) {
-  const base = cy + 26;
-  ctx.fillStyle = '#c4262e';
-  ctx.fillRect(cx - 46, base - 58, 8, 60);
-  ctx.fillRect(cx + 38, base - 58, 8, 60);
-  ctx.fillRect(cx - 58, base - 62, 116, 9);
-  ctx.fillStyle = '#1a0a10';
-  ctx.fillRect(cx - 62, base - 66, 124, 5);
-  ctx.fillRect(cx - 40, base - 44, 80, 6);
-}
-
-function drawBuilding(b) {
-  const p = PAL[b.kind];
-  const top = b.y - b.hgt;
-
-  // Ground shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  ctx.fillRect(b.x + 8, b.y + 6, b.w, b.h);
-
-  // Gothic spire, behind everything
-  if (b.kind === 'gothic') {
-    const sh = 50 + b.w * 0.5;
-    ctx.fillStyle = '#2e2958';
-    ctx.beginPath();
-    ctx.moveTo(b.x + b.w * 0.2, top + 2);
-    ctx.lineTo(b.x + b.w / 2, top - sh);
-    ctx.lineTo(b.x + b.w * 0.8, top + 2);
-    ctx.fill();
-    glow(b.x + b.w / 2, top - sh, 14, '127,247,255', 0.3 + 0.2 * Math.sin(t * 2 + b.id));
-  }
-
-  // Body silhouette
-  ctx.fillStyle = p.body;
-  ctx.fillRect(b.x, top, b.w, b.hgt + b.h);
-
-  // Roof: pitched for houses and shrines, flat top face for the rest
-  if (b.kind === 'house' || b.kind === 'shrine') {
-    const peak = b.kind === 'house' ? 26 : 18;
-    ctx.fillStyle = p.roof;
-    ctx.beginPath();
-    ctx.moveTo(b.x - 6, top + 2);
-    ctx.lineTo(b.x + b.w / 2, top - peak);
-    ctx.lineTo(b.x + b.w + 6, top + 2);
-    ctx.fill();
-    ctx.fillRect(b.x - 6, top - 1, b.w + 12, 5);
-  } else {
-    ctx.fillStyle = p.roof;
-    ctx.fillRect(b.x, top, b.w, b.h);
-  }
-
-  // Windows on the front face
-  const fy0 = top + b.h + 14, fy1 = b.y + b.h - 6;
-  const rows = Math.max(0, Math.floor((fy1 - fy0) / 16));
-  const cols = Math.max(1, Math.floor((b.w - 10) / 14));
-  const cw = (b.w - 10) / cols;
-  if (rows > 0) {
-    for (let i = 0; i < cols; i++) {
-      for (let j = 0; j < rows; j++) {
-        const seed = b.id * 97 + i * 13 + j * 31;
-        const wx = b.x + 5 + i * cw + cw * 0.25;
-        const wy = fy0 + j * 16;
-        const ww = cw * 0.5;
-        if (hash(seed) < 0.42) {
-          ctx.fillStyle = 'rgba(0,0,0,0.35)';
-          ctx.fillRect(wx, wy, ww, 9);
-          continue;
-        }
-        const col = p.lit[Math.floor(hash(seed + 3) * p.lit.length)];
-        const flick = b.kind === 'neon' ? 0.65 + 0.35 * Math.sin(t * 4 + seed) : 0.9;
-        ctx.fillStyle = `rgba(${col},${flick})`;
-        ctx.fillRect(wx, wy, ww, 9);
-      }
-    }
-  }
-
-  // Neon sign band on the front face (flickers)
-  if (b.kind === 'neon') {
-    const on = Math.sin(t * (2 + (b.id % 4)) + b.id) > -0.9;
-    if (on) {
-      glow(b.x + b.w / 2, top + b.h + 5, b.w * 0.7, b.sign, 0.35);
-      ctx.fillStyle = `rgb(${b.sign})`;
-    } else {
-      ctx.fillStyle = 'rgba(60,40,70,0.9)';
-    }
-    ctx.fillRect(b.x + 4, top + b.h + 1, b.w - 8, 7);
-  }
-
-  // A few houses have an eye in a window, watching the street
-  if (b.kind === 'house' && hash(b.id + 7) > 0.85 && rows > 0) {
-    const ex = b.x + b.w / 2, ey = fy0 + 6;
-    ctx.fillStyle = 'rgba(240,240,255,0.95)';
-    ctx.beginPath(); ctx.arc(ex, ey, 4.5, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#0b0814';
-    ctx.beginPath(); ctx.arc(ex + Math.sin(t) * 1.2, ey, 2, 0, TAU); ctx.fill();
-  }
-}
-
-function drawClockTower() {
-  const c = clockTower;
-  const cx = c.x + c.w / 2;
-  const top = c.y - c.hgt;
-  const ready = collected === frags.length;
-
-  if (ready) {
-    const g = ctx.createLinearGradient(0, top - 1000, 0, top);
-    g.addColorStop(0, 'rgba(127,247,255,0)');
-    g.addColorStop(1, `rgba(127,247,255,${0.25 + 0.15 * Math.sin(t * 3)})`);
-    ctx.fillStyle = g;
-    ctx.fillRect(cx - 40, top - 1000, 80, 1000);
-  }
-
-  ctx.fillStyle = 'rgba(0,0,0,0.4)';
-  ctx.fillRect(c.x + 10, c.y + 8, c.w, c.h);
-  ctx.fillStyle = '#231c38';
-  ctx.fillRect(c.x, top, c.w, c.hgt + c.h);
-  ctx.fillStyle = '#3a3160';
-  ctx.fillRect(c.x, top, c.w, c.h);
-  ctx.fillStyle = '#2e2958';
-  ctx.beginPath();
-  ctx.moveTo(c.x + 20, top);
-  ctx.lineTo(cx, top - 150);
-  ctx.lineTo(c.x + c.w - 20, top);
-  ctx.fill();
-
-  // Clock face on the front
-  const fy = top + c.h + c.hgt / 2;
-  ctx.fillStyle = '#f3e6ff';
-  ctx.beginPath(); ctx.arc(cx, fy, 40, 0, TAU); ctx.fill();
-  ctx.strokeStyle = '#241a3a';
-  ctx.lineWidth = 3;
-  ctx.stroke();
-  // Hands run backwards
-  const hourA = -t * 0.35 - Math.PI / 2;
-  const minA = -t * 2.4 - Math.PI / 2;
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(cx, fy); ctx.lineTo(cx + Math.cos(hourA) * 20, fy + Math.sin(hourA) * 20);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(cx, fy); ctx.lineTo(cx + Math.cos(minA) * 32, fy + Math.sin(minA) * 32);
-  ctx.stroke();
-
-  // Glowing door
-  if (ready) glow(cx, c.y + c.h - 12, 60, '127,247,255', 0.5);
-  ctx.fillStyle = ready ? '#bff9ff' : '#1a1428';
-  ctx.fillRect(cx - 16, c.y + c.h - 26, 32, 26);
-}
-
-function drawFragments() {
-  for (const f of frags) {
-    if (f.got) continue;
-    const y = f.y + Math.sin(t * 3 + f.x) * 3;
-    glow(f.x, y, 26, '127,247,255', 0.35 + 0.15 * Math.sin(t * 4));
-    ctx.save();
-    ctx.translate(f.x, y);
-    ctx.rotate(t * 1.5);
-    ctx.fillStyle = '#d8fdff';
-    ctx.strokeStyle = '#7ff7ff';
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.rect(-6, -6, 12, 12); ctx.fill(); ctx.stroke();
-    ctx.restore();
-  }
-}
-
-function drawEnemy(e) {
-  ctx.save();
-  ctx.translate(e.x, e.y);
-  const col = e.flash > 0 ? '#ffffff' : `rgb(${e.color})`;
-
-  if (e.type === 'drift') {
-    glow(0, 0, 24, e.color, 0.25);
-    const wob = Math.sin(t * 6 + e.x) * 3;
-    ctx.fillStyle = col;
-    ctx.beginPath();
-    ctx.arc(0, 0, e.r, 0, TAU);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(-e.r * 0.6, e.r * 0.6);
-    ctx.lineTo(0, e.r + 6 + wob);
-    ctx.lineTo(e.r * 0.6, e.r * 0.6);
-    ctx.fill();
-    ctx.fillStyle = '#120c24';
-    ctx.beginPath(); ctx.arc(-4, -2, 2, 0, TAU); ctx.arc(4, -2, 2, 0, TAU); ctx.fill();
-  } else if (e.type === 'wisp') {
-    glow(0, 0, 28, e.color, 0.4);
-    const s = e.r * 1.3;
-    ctx.fillStyle = col;
-    ctx.beginPath();
-    ctx.moveTo(0, -s); ctx.lineTo(s * 0.7, 0); ctx.lineTo(0, s); ctx.lineTo(-s * 0.7, 0);
-    ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#fff6e0';
-    ctx.beginPath(); ctx.arc(0, 0, 3, 0, TAU); ctx.fill();
-  } else {
-    glow(0, 0, 26, e.color, 0.2);
-    if (e.lunge > 0) {
-      ctx.strokeStyle = 'rgba(255,45,85,0.6)';
-      ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(-e.lx * 22, -e.ly * 22); ctx.lineTo(-e.lx * 40, -e.ly * 40); ctx.stroke();
-    }
-    ctx.fillStyle = col;
-    ctx.beginPath();
-    if (ctx.roundRect) ctx.roundRect(-e.r, -e.r, e.r * 2, e.r * 2.2, 5);
-    else ctx.rect(-e.r, -e.r, e.r * 2, e.r * 2.2);
-    ctx.fill();
-    ctx.fillStyle = '#ff2d55';
-    ctx.fillRect(-7, -4, 14, 3);
-  }
-
-  // Health bar when damaged
-  if (e.hp < e.hpMax) {
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(-e.r, -e.r - 9, e.r * 2, 3);
-    ctx.fillStyle = '#ff4d6d';
-    ctx.fillRect(-e.r, -e.r - 9, e.r * 2 * (e.hp / e.hpMax), 3);
-  }
-  ctx.restore();
-}
-
-function drawPlayer() {
-  const x = P.x, y = P.y + Math.sin(P.step) * 1.2, r = P.r;
-  ctx.save();
-  if (P.inv > 0 && Math.floor(t * 20) % 2 === 0) ctx.globalAlpha = 0.4;
-
-  // Heart aura
-  glow(x, y, 34, '127,247,255', 0.25 + 0.12 * Math.sin(t * 3));
-
-  // Body
-  ctx.fillStyle = P.flash > 0 ? '#ff5a6a' : '#e9dcff';
-  ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
-
-  // Dark hair covering the back half
-  ctx.fillStyle = '#16122a';
-  ctx.beginPath(); ctx.arc(x, y, r, P.face + Math.PI * 0.6, P.face + Math.PI * 1.4); ctx.fill();
-
-  // Cyan ribbon on the back of the head
-  const bx = x + Math.cos(P.face + Math.PI) * r, by = y + Math.sin(P.face + Math.PI) * r;
-  ctx.fillStyle = '#7ff7ff';
-  ctx.beginPath(); ctx.arc(bx, by, 3.5, 0, TAU); ctx.fill();
-
-  // Eyes, facing the aim direction
-  const fx = Math.cos(P.face), fy = Math.sin(P.face);
-  const px = -fy, py = fx;
-  ctx.fillStyle = '#0b0814';
-  for (const side of [-3.5, 3.5]) {
-    ctx.beginPath();
-    ctx.arc(x + fx * 7 + px * side, y + fy * 7 + py * side, 1.8, 0, TAU);
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
-function drawEnemiesAndShots() {
-  for (const e of enemies) drawEnemy(e);
-
-  // Player shards
-  ctx.lineCap = 'round';
+// ================= Per-frame view sync =================
+function syncViews() {
+  for (const e of enemies) syncEnemy(e, viewOf(e));
   for (const s of shots) {
-    glow(s.x, s.y, 10, '127,247,255', 0.5);
-    ctx.strokeStyle = '#7ff7ff';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(s.x - s.vx * 0.02, s.y - s.vy * 0.02);
-    ctx.lineTo(s.x, s.y);
-    ctx.stroke();
+    const v = viewOf(s);
+    v.root.position.set(s.x, 10, s.y);
+    v.root.rotation.y = Math.PI / 2 - Math.atan2(s.vy, s.vx);
   }
-
-  // Enemy orbs
-  for (const s of eshots) {
-    glow(s.x, s.y, 14, '255,170,80', 0.5);
-    ctx.fillStyle = '#ffd08a';
-    ctx.beginPath(); ctx.arc(s.x, s.y, 5, 0, TAU); ctx.fill();
-  }
-
-  // Health embers
+  for (const s of eshots) viewOf(s).root.position.set(s.x, 12, s.y);
   for (const em of embers) {
-    const k = 0.7 + 0.3 * Math.sin(t * 6 + em.t);
-    glow(em.x, em.y, 18, '255,120,170', 0.4 * k);
-    ctx.fillStyle = '#ff9ab8';
-    ctx.beginPath(); ctx.arc(em.x, em.y, 4, 0, TAU); ctx.fill();
+    const v = viewOf(em);
+    v.root.position.set(em.x, 6 + Math.sin(t * 5 + em.t) * 2, em.y);
   }
-
-  // Echo Pulse rings
   for (const p of pulses) {
-    const k = Math.min(1, p.t / p.life);
-    const a = 1 - k;
-    glow(p.x, p.y, p.r, '127,247,255', 0.12 * a);
-    ctx.strokeStyle = `rgba(127,247,255,${a})`;
-    ctx.lineWidth = 4 * a + 1;
-    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, TAU); ctx.stroke();
-    ctx.strokeStyle = `rgba(255,64,160,${a * 0.6})`;
-    ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 0.8, 0, TAU); ctx.stroke();
+    const v = viewOf(p);
+    const a = 1 - Math.min(1, p.t / p.life);
+    v.root.position.set(p.x, 0.6, p.y);
+    v.root.scale.setScalar(Math.max(0.01, p.r));
+    v.mA.opacity = a;
+    v.mB.opacity = a * 0.6;
+  }
+  for (const f of frags) {
+    if (f.got) { dropView(f); continue; }
+    const v = viewOf(f);
+    v.root.position.set(f.x, Math.sin(t * 3 + f.x) * 1.5, f.y);
+    v.root.rotation.y = t * 1.5;
   }
 }
 
-function drawParticles() {
-  for (const p of parts) {
-    ctx.fillStyle = `rgba(${p.color},${Math.max(0, p.life / p.max)})`;
-    ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, TAU); ctx.fill();
-  }
-}
+// ================= Render =================
+const heartEl = $('heart'), hurtEl = $('hurt');
+const reticleEl = $('reticle');
+const compassEl = $('compass'), arrowEl = $('compassArrow'), labelEl = $('compassLabel');
+const projV = new THREE.Vector3();
 
-function drawWorld() {
-  // Culling bounds in world space
-  const vx0 = cam.x - 200, vy0 = cam.y - 300, vx1 = cam.x + W + 200, vy1 = cam.y + H + 200;
-
-  drawGround();
-  drawDecor();
-
-  for (const b of blds) {
-    if (b.x > vx1 || b.x + b.w < vx0 || b.y - b.hgt - 200 > vy1 || b.y + b.h < vy0) continue;
-    drawBuilding(b);
-  }
-
-  for (const s of shrines) drawTorii(s.cx, s.cy);
-  drawClockTower();
-  drawFragments();
-  drawEnemiesAndShots();
-  if (P) drawPlayer();
-  drawParticles();
-}
-
-function drawRain() {
-  ctx.strokeStyle = 'rgba(190,170,255,0.16)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (const r of rain) {
-    const x = ((r.x * W + t * 90 * r.s) % W + W) % W;
-    const y = ((r.y * H + t * 900 * r.s) % H + H) % H;
-    ctx.moveTo(x, y);
-    ctx.lineTo(x - 3, y + 12);
-  }
-  ctx.stroke();
-}
-
-function drawVignette() {
-  const ratio = P ? P.hp / P.maxHp : 1;
-  const bpm = 58 + (1 - ratio) * 90;
-  const beat = Math.pow(Math.max(0, Math.sin(t * TAU * bpm / 60)), 12);
-  const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
-  g.addColorStop(0, 'rgba(0,0,0,0)');
-  g.addColorStop(1, `rgba(12,0,24,${0.55 + 0.12 * beat})`);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
-  // Heartbeat tint at the edges, stronger when hurt
-  if (state === 'playing' && beat > 0.01) {
-    const h = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.5, W / 2, H / 2, Math.max(W, H) * 0.7);
-    h.addColorStop(0, 'rgba(255,60,140,0)');
-    h.addColorStop(1, `rgba(255,60,140,${(0.04 + (1 - ratio) * 0.1) * beat})`);
-    ctx.fillStyle = h;
-    ctx.fillRect(0, 0, W, H);
-  }
-  if (P && P.flash > 0) {
-    ctx.fillStyle = `rgba(255,40,70,${0.25 * P.flash / 0.3})`;
-    ctx.fillRect(0, 0, W, H);
-  }
-}
-
-function drawCompass() {
-  if (state !== 'playing') return;
+function updateCompass() {
   let target = null;
-  if (collected < frags.length) {
-    let best = Infinity;
-    for (const f of frags) {
-      if (f.got) continue;
-      const d = dist(P.x, P.y, f.x, f.y);
-      if (d < best) { best = d; target = { x: f.x, y: f.y }; }
+  if (state === 'playing') {
+    if (collected < frags.length) {
+      let best = Infinity;
+      for (const f of frags) {
+        if (f.got) continue;
+        const d = dist(P.x, P.y, f.x, f.y);
+        if (d < best) { best = d; target = f; }
+      }
+    } else {
+      target = { x: clockTower.x + clockTower.w / 2, y: clockTower.y + clockTower.h / 2 };
     }
-  } else {
-    target = { x: clockTower.x + clockTower.w / 2, y: clockTower.y + clockTower.h / 2 };
   }
-  if (!target) return;
+  if (!target) { compassEl.style.display = 'none'; return; }
 
-  const px = P.x - cam.x, py = P.y - cam.y;
-  const tx = target.x - cam.x, ty = target.y - cam.y;
-  if (tx > 20 && tx < W - 20 && ty > 20 && ty < H - 20) return; // already on screen
-
-  const ang = Math.atan2(ty - py, tx - px);
-  const ax = W / 2 + Math.cos(ang) * (W / 2 - 60);
-  const ay = H / 2 + Math.sin(ang) * (H / 2 - 60);
+  // Project the target into the 640x360 frame; hide it when on screen
+  projV.set(target.x, 0, target.y).project(cam3);
+  const sx = (projV.x * 0.5 + 0.5) * LW, sy = (-projV.y * 0.5 + 0.5) * LH;
+  if (projV.z < 1 && sx > 24 && sx < LW - 24 && sy > 24 && sy < LH - 24) {
+    compassEl.style.display = 'none';
+    return;
+  }
+  // Otherwise pin an arrow to the screen edge, pointing toward it
+  const ang = Math.atan2(sy - LH / 2, sx - LW / 2);
+  const ax = LW / 2 + Math.cos(ang) * (LW / 2 - 40);
+  const ay = LH / 2 + Math.sin(ang) * (LH / 2 - 40);
   const meters = Math.round(dist(P.x, P.y, target.x, target.y) / 10);
-
-  ctx.save();
-  ctx.translate(ax, ay);
-  ctx.rotate(ang);
-  ctx.fillStyle = collected < frags.length ? '#7ff7ff' : '#ffd08a';
-  ctx.beginPath();
-  ctx.moveTo(12, 0); ctx.lineTo(-8, -7); ctx.lineTo(-8, 7);
-  ctx.closePath(); ctx.fill();
-  ctx.restore();
-  ctx.fillStyle = 'rgba(244,234,255,0.85)';
-  ctx.font = '12px "Trebuchet MS", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(`${meters} m`, ax, ay + 22);
-  ctx.textAlign = 'start';
-}
-
-function drawReticle() {
-  if (state !== 'playing') return;
-  const k = P.shotCd > 0 ? 1.4 : 1;
-  ctx.strokeStyle = 'rgba(127,247,255,0.85)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.arc(mouse.x, mouse.y, 9 * k, 0, TAU); ctx.stroke();
-  ctx.fillStyle = '#7ff7ff';
-  ctx.fillRect(mouse.x - 1, mouse.y - 1, 2, 2);
+  compassEl.style.display = 'block';
+  compassEl.style.left = (ax / LW * 100) + '%';
+  compassEl.style.top = (ay / LH * 100) + '%';
+  arrowEl.style.transform = `rotate(${ang}rad)`;
+  arrowEl.style.borderLeftColor = collected < frags.length ? '#7ff7ff' : '#ffd08a';
+  labelEl.textContent = `${meters} m`;
 }
 
 function updateHUD() {
-  if (!P) return;
   $('hpFill').style.width = (P.hp / P.maxHp * 100) + '%';
   $('enFill').style.width = (P.en / P.maxEn * 100) + '%';
   $('hpText').textContent = Math.ceil(P.hp) + ' / ' + P.maxHp;
@@ -1384,41 +1571,70 @@ function updateHUD() {
   $('abState').textContent = P.pulseCd > 0 ? P.pulseCd.toFixed(1) + 's' : (P.en < 30 ? 'low echo' : 'ready');
 }
 
-function render() {
-  drawSky();
+function renderFrame() {
+  syncRoom();
+  syncViews();
 
-  ctx.save();
-  const sx = shake ? (Math.random() - 0.5) * shake : 0;
-  const sy = shake ? (Math.random() - 0.5) * shake : 0;
-  ctx.translate(Math.round(-cam.x + sx), Math.round(-cam.y + sy));
-  drawWorld();
-  ctx.restore();
+  // Kona: low-poly body, bobbing while walking, facing the aim point
+  kona.root.position.set(P.x, Math.abs(Math.sin(P.step)) * 1.2, P.y);
+  kona.root.rotation.y = -P.face;
+  kona.root.visible = !(P.inv > 0 && Math.floor(t * 20) % 2 === 0);
+  kona.cloth.emissive.setRGB(P.flash > 0 ? 0.6 : 0, 0, 0);
 
-  drawRain();
-  drawVignette();
-  drawCompass();
-  drawReticle();
+  // Clock tower: hands run backwards, beam appears once every memory is found
+  const ready = collected === frags.length;
+  clockView.beam.visible = ready;
+  clockView.door.visible = ready;
+  clockView.hourPivot.rotation.z = t * 0.35;
+  clockView.minPivot.rotation.z = t * 2.4;
+
+  syncParticles();
+  renderer.render(overlay, cam3);
+
+  // Painted background is the first layer; the live 3D pass sits on top of it
+  // (occluders in the overlay hide actors behind buildings)
+
+  // Camera shake applied to the whole stage
+  const sx = shake > 0 ? (Math.random() - 0.5) * shake : 0;
+  const sy = shake > 0 ? (Math.random() - 0.5) * shake : 0;
+  stage.style.transform = `translate(calc(-50% + ${sx.toFixed(1)}px), calc(-50% + ${sy.toFixed(1)}px))`;
+
+  // Heartbeat tint and hurt flash
+  const ratio = P.hp / P.maxHp;
+  const bpm = 58 + (1 - ratio) * 90;
+  const beat = Math.pow(Math.max(0, Math.sin(t * TAU * bpm / 60)), 12);
+  heartEl.style.opacity = state === 'playing' ? ((0.1 + 0.5 * (1 - ratio)) * beat).toFixed(3) : '0';
+  hurtEl.style.opacity = (P.flash / 0.3 * 0.8).toFixed(3);
+
+  // Reticle follows the real cursor
+  const playing = state === 'playing';
+  reticleEl.style.display = playing ? 'block' : 'none';
+  reticleEl.style.left = mouse.cx + 'px';
+  reticleEl.style.top = mouse.cy + 'px';
+  reticleEl.style.transform = P.shotCd > 0 ? 'scale(1.4)' : '';
+
+  updateCompass();
   updateHUD();
 }
 
-// ---------- Boot ----------
+// ================= Boot =================
 buildCity();
+buildBakedWorld();
+buildOverlay();
 P = makePlayer();
-cam.x = clamp(P.x - W / 2, 0, Math.max(0, WORLD - W));
-cam.y = clamp(P.y - H / 2, 0, Math.max(0, WORLD - H));
+syncRoom();
 showScreen('title');
 
 let last = performance.now();
-function loop(now) {
+function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   t += dt;
   if (state === 'playing') update(dt);
-  render();
-  requestAnimationFrame(loop);
+  renderFrame();
+  requestAnimationFrame(frame);
 }
-requestAnimationFrame(loop);
-})();
+requestAnimationFrame(frame);
 </script>
 </body>
 </html>
