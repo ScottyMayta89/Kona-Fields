@@ -1,0 +1,1423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MetalHeart — Kona Fields</title>
+<style>
+  :root {
+    --panel: rgba(12, 8, 22, 0.72);
+    --ink: #f4eaff;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #07050d;
+    color: var(--ink);
+    font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+    user-select: none;
+  }
+  #game {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    display: block;
+    cursor: none;
+  }
+  #hud {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+  }
+  #status {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    width: 260px;
+    padding: 12px 14px;
+    background: var(--panel);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+  }
+  .name {
+    font-size: 13px;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    opacity: 0.85;
+    margin-bottom: 4px;
+  }
+  .label {
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    opacity: 0.7;
+    margin-top: 8px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .bar {
+    height: 10px;
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 6px;
+    overflow: hidden;
+    margin-top: 4px;
+  }
+  .bar > div {
+    height: 100%;
+    width: 100%;
+    transition: width 0.15s linear;
+  }
+  #hpFill { background: linear-gradient(90deg, #ff4d6d, #ff9a8b); }
+  #enFill { background: linear-gradient(90deg, #3aa0ff, #5ee7ff); }
+  #fragCount {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    padding: 10px 14px;
+    background: var(--panel);
+    border-radius: 12px;
+    font-size: 14px;
+    letter-spacing: 0.05em;
+  }
+  #ability {
+    position: absolute;
+    bottom: 16px;
+    left: 16px;
+    padding: 10px 14px;
+    background: var(--panel);
+    border-radius: 12px;
+    font-size: 14px;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  .key {
+    display: inline-block;
+    min-width: 26px;
+    text-align: center;
+    padding: 3px 6px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 6px;
+    font-weight: bold;
+  }
+  #abState { opacity: 0.85; min-width: 70px; }
+  #toast {
+    position: absolute;
+    left: 50%;
+    bottom: 110px;
+    transform: translateX(-50%);
+    max-width: min(640px, 88vw);
+    text-align: center;
+    font-size: 17px;
+    line-height: 1.5;
+    font-style: italic;
+    color: #e9dcff;
+    text-shadow: 0 0 8px #b57cff, 0 0 2px #000;
+    opacity: 0;
+    transition: opacity 0.6s;
+    padding: 10px 16px;
+  }
+  #toast.show { opacity: 1; }
+  #hint {
+    position: absolute;
+    bottom: 16px;
+    right: 16px;
+    font-size: 12px;
+    opacity: 0.65;
+    background: var(--panel);
+    padding: 8px 12px;
+    border-radius: 10px;
+    line-height: 1.6;
+  }
+  #screen {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(5, 3, 10, 0.7);
+    backdrop-filter: blur(3px);
+  }
+  #screen.hidden { display: none; }
+  #panel {
+    text-align: center;
+    padding: 36px 44px;
+    background: rgba(14, 9, 26, 0.94);
+    border: 1px solid rgba(255, 120, 200, 0.25);
+    border-radius: 18px;
+    box-shadow: 0 0 60px rgba(255, 60, 160, 0.25);
+    max-width: min(560px, 90vw);
+  }
+  #title {
+    margin: 0 0 6px;
+    font-size: 44px;
+    letter-spacing: 0.08em;
+    background: linear-gradient(90deg, #ff7ab8, #7ff7ff);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  #panel.over #title {
+    background: linear-gradient(90deg, #ff4d6d, #ff9a8b);
+    -webkit-background-clip: text;
+    background-clip: text;
+  }
+  #subtitle {
+    margin: 0 0 14px;
+    font-size: 15px;
+    font-weight: normal;
+    opacity: 0.8;
+    letter-spacing: 0.1em;
+  }
+  #body {
+    font-size: 15px;
+    line-height: 1.6;
+    opacity: 0.92;
+    margin: 0;
+  }
+  #btn {
+    margin-top: 18px;
+    font-size: 18px;
+    padding: 12px 30px;
+    border: none;
+    border-radius: 999px;
+    cursor: pointer;
+    background: linear-gradient(90deg, #ff4d9a, #7b5cff);
+    color: #fff;
+    font-weight: bold;
+    letter-spacing: 0.05em;
+    box-shadow: 0 6px 24px rgba(255, 77, 154, 0.35);
+  }
+  #btn:hover { filter: brightness(1.12); }
+  #btn:focus-visible { outline: 2px solid #7ff7ff; outline-offset: 3px; }
+  #controls {
+    margin-top: 14px;
+    font-size: 13px;
+    opacity: 0.7;
+    line-height: 1.7;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="MetalHeart game view"></canvas>
+
+<div id="hud" aria-hidden="true">
+  <div id="status">
+    <div class="name">Kona Fields</div>
+    <div class="label"><span>Heart</span><span id="hpText"></span></div>
+    <div class="bar"><div id="hpFill"></div></div>
+    <div class="label"><span>Echo</span><span id="enText"></span></div>
+    <div class="bar"><div id="enFill"></div></div>
+  </div>
+  <div id="fragCount">Memories <span id="fragText">0 / 5</span></div>
+  <div id="ability"><span class="key">R</span><span>Echo Pulse</span><span id="abState">ready</span></div>
+  <div id="toast"></div>
+  <div id="hint">WASD move · Mouse aim &amp; camera · Left click shard shot<br>Hold Right click walk to cursor · E commune with shrine · R Echo Pulse</div>
+</div>
+
+<div id="screen">
+  <div id="panel">
+    <h1 id="title"></h1>
+    <h2 id="subtitle"></h2>
+    <p id="body"></p>
+    <button id="btn" type="button">Enter the City</button>
+    <div id="controls"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+
+// ---------- Helpers ----------
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+const $ = id => document.getElementById(id);
+// Stable pseudo-random value from an integer (used for window lighting)
+const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+// Seeded RNG so the city layout is identical every run
+function rngFrom(seed) {
+  return function () {
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let x = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x;
+    return ((x ^ x >>> 14) >>> 0) / 4294967296;
+  };
+}
+const rnd = rngFrom(20261204);
+
+// ---------- Canvas ----------
+const canvas = $('game');
+const ctx = canvas.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = Math.floor(W * DPR);
+  canvas.height = Math.floor(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------- Input ----------
+const keys = {};
+const mouse = { x: W / 2, y: H / 2, down: false, right: false };
+const GAME_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyE', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+
+window.addEventListener('keydown', e => {
+  if (GAME_KEYS.includes(e.code)) e.preventDefault();
+  if (e.code === 'Enter' && state !== 'playing') { e.preventDefault(); startRun(); return; }
+  keys[e.code] = true;
+  if (e.repeat) return;
+  if (e.code === 'KeyR') castPulse();
+  if (e.code === 'KeyE') interact();
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+window.addEventListener('blur', () => {
+  for (const k in keys) keys[k] = false;
+  mouse.down = false;
+  mouse.right = false;
+});
+window.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+window.addEventListener('mousedown', e => {
+  mouse.x = e.clientX; mouse.y = e.clientY;
+  if (e.button === 0) mouse.down = true;
+  if (e.button === 2) mouse.right = true;
+});
+window.addEventListener('mouseup', e => {
+  if (e.button === 0) mouse.down = false;
+  if (e.button === 2) mouse.right = false;
+});
+window.addEventListener('contextmenu', e => e.preventDefault());
+
+const mouseWorld = () => ({ x: mouse.x + cam.x, y: mouse.y + cam.y });
+
+// ---------- World constants ----------
+const WORLD = 3200;
+const SPAWN = { x: 1600, y: 2350 };
+const ZONES = {
+  neon:   { x1: 900,  y1: 1000, x2: 2350, y2: 1900, col: '255,60,142' },
+  gothic: { x1: 240,  y1: 240,  x2: 1400, y2: 820,  col: '138,124,255' },
+  lanes:  { x1: 240,  y1: 2150, x2: 1300, y2: 2950, col: '255,184,107' },
+  shrine: { x1: 2250, y1: 300,  x2: 2950, y2: 1150, col: '255,85,102' },
+  clock:  { x1: 2250, y1: 2350, x2: 2950, y2: 2950, col: '127,247,255' }
+};
+const FRAG_LORE = [
+  'A vending machine hums your name in a language you forgot you knew. Neon remembers faces better than people do.',
+  'Gothic spires tune themselves to a lullaby. Every bell here rings for a girl born the same night the city began.',
+  'On Lantern Lane, a window shows a family of four. The photograph is faded, and one face has been scratched out... It is yours.',
+  'The shrine mirror does not reflect you. It reflects the version of you who never left MetalHeart.',
+  'The clock tower hands run backwards. Each tick returns a memory. Only the heart of the city can open its door.'
+];
+const SHRINE_LINES = [
+  'The shrine bell rings once. For a moment you almost hear your own name.',
+  'A paper lantern drifts down and settles in your palm. It is warm, like a heartbeat.',
+  'The city exhales. Your wounds close the way old streets heal: slowly, and without asking.'
+];
+const ENEMY = {
+  drift: { r: 13, hp: 30, spd: 72,  dmg: 12, color: '185,164,255' },
+  wisp:  { r: 11, hp: 20, spd: 60,  dmg: 9,  color: '255,179,71' },
+  mask:  { r: 15, hp: 55, spd: 125, dmg: 16, color: '244,241,255' }
+};
+const PAL = {
+  neon:   { roof: '#3a2450', body: '#1d1230', lit: ['255,64,160', '64,224,255', '255,220,90', '170,90,255'] },
+  gothic: { roof: '#3b3566', body: '#1e1a36', lit: ['255,210,122'] },
+  house:  { roof: '#5a3a5e', body: '#2c2243', lit: ['255,184,107'] },
+  shrine: { roof: '#c9a24a', body: '#5a1b2a', lit: ['255,220,160'] }
+};
+
+// ---------- City generation ----------
+const walls = [];   // blocking footprints (buildings, shrines, clock tower)
+const blds = [];    // drawable buildings
+const decor = [];   // non-blocking: lanterns, puddles
+const frags = [];   // memory fragments
+const shrines = [];
+let clockTower = null;
+const stars = Array.from({ length: 140 }, () => ({ x: Math.random(), y: Math.random(), r: Math.random() * 1.4 + 0.3, p: Math.random() * TAU }));
+const rain = Array.from({ length: 120 }, () => ({ x: Math.random(), y: Math.random(), s: 0.6 + Math.random() * 0.6 }));
+const skyLanterns = Array.from({ length: 9 }, () => ({ x: Math.random(), p: Math.random(), s: 0.6 + Math.random() * 0.8 }));
+
+const overlapR = (a, b, pad) => !(a.x + a.w + pad <= b.x || b.x + b.w + pad <= a.x || a.y + a.h + pad <= b.y || b.y + b.h + pad <= a.y);
+function insideAnyWall(x, y, pad = 0) {
+  return walls.some(w => x > w.x - pad && x < w.x + w.w + pad && y > w.y - pad && y < w.y + w.h + pad);
+}
+function circleHitsWalls(x, y, r) {
+  return walls.some(w => {
+    const cx = clamp(x, w.x, w.x + w.w), cy = clamp(y, w.y, w.y + w.h);
+    return (x - cx) ** 2 + (y - cy) ** 2 < r * r;
+  });
+}
+function circleRectOverlap(cx, cy, r, rc) {
+  const x = clamp(cx, rc.x, rc.x + rc.w), y = clamp(cy, rc.y, rc.y + rc.h);
+  return (cx - x) ** 2 + (cy - y) ** 2 < r * r;
+}
+
+function placeBuilding(zone, w, h, kind, hgtMin, hgtMax) {
+  for (let i = 0; i < 60; i++) {
+    const x = Math.round(zone.x1 + rnd() * (zone.x2 - zone.x1 - w));
+    const y = Math.round(zone.y1 + rnd() * (zone.y2 - zone.y1 - h));
+    const r = { x, y, w, h };
+    if (x < 60 || y < 60 || x + w > WORLD - 60 || y + h > WORLD - 60) continue;
+    if (circleRectOverlap(SPAWN.x, SPAWN.y, 170, r)) continue;
+    if (walls.some(o => overlapR(o, r, 36))) continue;
+    const b = {
+      ...r, kind,
+      hgt: Math.round(lerp(hgtMin, hgtMax, rnd())),
+      id: blds.length,
+      sign: PAL.neon.lit[Math.floor(rnd() * 4)]
+    };
+    walls.push(b);
+    blds.push(b);
+    return b;
+  }
+  return null;
+}
+
+function addShrine(cx, cy) {
+  const b = { x: cx - 22, y: cy - 15, w: 44, h: 30, hgt: 26, kind: 'shrine', id: 500 + shrines.length };
+  walls.push(b);
+  blds.push(b);
+  shrines.push({ cx, cy, lastUsed: -999, line: 0 });
+}
+
+function buildCity() {
+  walls.length = 0; blds.length = 0; decor.length = 0; frags.length = 0; shrines.length = 0;
+
+  // Goal: the clock tower (south-east)
+  clockTower = { x: 2510, y: 2470, w: 180, h: 180, hgt: 240, kind: 'clock', id: -1 };
+  walls.push(clockTower);
+
+  // Shrines
+  addShrine(2600, 700);
+  addShrine(1000, 560);
+  addShrine(1800, 2550);
+
+  // Neon nightlife
+  for (let i = 0, n = 0; i < 160 && n < 26; i++) {
+    if (placeBuilding(ZONES.neon, 60 + rnd() * 60, 50 + rnd() * 60, 'neon', 60, 140)) n++;
+  }
+  // Gothic quarter
+  for (let i = 0, n = 0; i < 160 && n < 13; i++) {
+    if (placeBuilding(ZONES.gothic, 70 + rnd() * 50, 70 + rnd() * 40, 'gothic', 90, 200)) n++;
+  }
+  // Residential lanes (small houses in a grid-ish cluster)
+  for (let i = 0, n = 0; i < 200 && n < 22; i++) {
+    if (placeBuilding(ZONES.lanes, 56 + rnd() * 14, 48 + rnd() * 12, 'house', 36, 50)) n++;
+  }
+  // Scattered houses near shrine and clock district
+  for (let i = 0, n = 0; i < 120 && n < 8; i++) {
+    if (placeBuilding(ZONES.shrine, 56 + rnd() * 14, 48 + rnd() * 12, 'house', 36, 50)) n++;
+  }
+  for (let i = 0, n = 0; i < 120 && n < 8; i++) {
+    if (placeBuilding(ZONES.clock, 56 + rnd() * 14, 48 + rnd() * 12, 'house', 36, 50)) n++;
+  }
+
+  // Lanterns and puddles (non-blocking)
+  for (let i = 0; i < 60; i++) {
+    const z = rnd() < 0.5 ? ZONES.neon : ZONES.lanes;
+    const x = z.x1 + rnd() * (z.x2 - z.x1), y = z.y1 + rnd() * (z.y2 - z.y1);
+    if (!insideAnyWall(x, y, 8)) decor.push({ kind: 'lantern', x, y, ph: rnd() * TAU });
+  }
+  for (let i = 0; i < 30; i++) {
+    const z = rnd() < 0.6 ? ZONES.neon : ZONES.gothic;
+    const x = z.x1 + rnd() * (z.x2 - z.x1), y = z.y1 + rnd() * (z.y2 - z.y1);
+    if (!insideAnyWall(x, y, 6)) decor.push({ kind: 'puddle', x, y, rx: 20 + rnd() * 30, ry: 7 + rnd() * 7, c: z.col });
+  }
+
+  // Memory fragments: one per zone
+  const fragZones = [ZONES.neon, ZONES.gothic, ZONES.lanes, ZONES.shrine, ZONES.clock];
+  fragZones.forEach((z, i) => {
+    for (let k = 0; k < 300; k++) {
+      const x = z.x1 + rnd() * (z.x2 - z.x1), y = z.y1 + rnd() * (z.y2 - z.y1);
+      if (!insideAnyWall(x, y, 22) && dist(x, y, SPAWN.x, SPAWN.y) > 200) {
+        frags.push({ x, y, lore: FRAG_LORE[i], got: false });
+        break;
+      }
+    }
+  });
+
+  blds.sort((a, b) => (a.y + a.h) - (b.y + b.h));
+}
+
+// ---------- Entities ----------
+let state = 'title';
+let t = 0;               // global visual time
+let elapsed = 0;         // run time
+let kills = 0;
+let collected = 0;
+let spawnCd = 2;
+let shake = 0;
+let toastTimer = 0;
+let P;
+const cam = { x: 0, y: 0 };
+let enemies = [], shots = [], eshots = [], pulses = [], parts = [], embers = [];
+
+function makePlayer() {
+  return {
+    x: SPAWN.x, y: SPAWN.y, r: 14,
+    hp: 100, maxHp: 100,
+    en: 100, maxEn: 100,
+    face: -Math.PI / 2,
+    shotCd: 0, pulseCd: 0, inv: 0, flash: 0, step: 0
+  };
+}
+
+function makeEnemy(type, x, y) {
+  const b = ENEMY[type];
+  return {
+    type, x, y, ...b,
+    hpMax: b.hp, alive: true,
+    flash: 0, stun: 0, kt: 0, kx: 0, ky: 0,
+    touchCd: 0, shootCd: 1.2 + Math.random(),
+    lunge: 0, lungeCd: 1 + Math.random(), lx: 0, ly: 0
+  };
+}
+
+function spawnEnemy() {
+  for (let tries = 0; tries < 14; tries++) {
+    const a = Math.random() * TAU;
+    const d = Math.max(W, H) * 0.55 + 60 + Math.random() * 140;
+    const x = P.x + Math.cos(a) * d, y = P.y + Math.sin(a) * d;
+    if (x < 30 || y < 30 || x > WORLD - 30 || y > WORLD - 30) continue;
+    if (circleHitsWalls(x, y, 18)) continue;
+    const r = Math.random();
+    let type;
+    if (elapsed < 25) type = r < 0.8 ? 'drift' : 'wisp';
+    else type = r < 0.45 ? 'drift' : r < 0.75 ? 'wisp' : 'mask';
+    enemies.push(makeEnemy(type, x, y));
+    return;
+  }
+}
+
+function burst(x, y, color, n) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * TAU, s = 40 + Math.random() * 160;
+    parts.push({
+      x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s,
+      life: 0.5 + Math.random() * 0.4, max: 0.9, color,
+      size: 1.5 + Math.random() * 2.5
+    });
+  }
+}
+
+function hurtEnemy(e, n) {
+  if (!e.alive) return;
+  e.hp -= n;
+  e.flash = 0.12;
+  burst(e.x, e.y, e.color, 4);
+  if (e.hp <= 0) {
+    e.alive = false;
+    kills++;
+    burst(e.x, e.y, e.color, 14);
+    if (Math.random() < 0.25) embers.push({ x: e.x, y: e.y, t: 0, taken: false });
+  }
+}
+
+function damage(n) {
+  if (P.inv > 0 || state !== 'playing') return;
+  P.hp = Math.max(0, P.hp - n);
+  P.inv = 0.4;
+  P.flash = 0.3;
+  shake = 10;
+}
+
+function resolveCircle(o) {
+  for (const w of walls) {
+    const cx = clamp(o.x, w.x, w.x + w.w), cy = clamp(o.y, w.y, w.y + w.h);
+    const dx = o.x - cx, dy = o.y - cy, d2 = dx * dx + dy * dy;
+    if (d2 >= o.r * o.r) continue;
+    if (d2 > 1e-9) {
+      const d = Math.sqrt(d2), push = o.r - d;
+      o.x += dx / d * push;
+      o.y += dy / d * push;
+    } else {
+      // Centre is inside the rectangle: exit through the nearest side
+      const left = o.x - w.x, right = w.x + w.w - o.x;
+      const top = o.y - w.y, bottom = w.y + w.h - o.y;
+      const m = Math.min(left, right, top, bottom);
+      if (m === left) o.x = w.x - o.r;
+      else if (m === right) o.x = w.x + w.w + o.r;
+      else if (m === top) o.y = w.y - o.r;
+      else o.y = w.y + w.h + o.r;
+    }
+  }
+  o.x = clamp(o.x, o.r, WORLD - o.r);
+  o.y = clamp(o.y, o.r, WORLD - o.r);
+}
+
+function updateEnemy(e, dt) {
+  e.flash = Math.max(0, e.flash - dt);
+  e.touchCd = Math.max(0, e.touchCd - dt);
+  if (e.kt > 0) {
+    e.kt -= dt;
+    e.x += e.kx * dt;
+    e.y += e.ky * dt;
+    e.kx *= 0.9; e.ky *= 0.9;
+    return;
+  }
+  if (e.stun > 0) { e.stun -= dt; return; }
+
+  const dx = P.x - e.x, dy = P.y - e.y, d = Math.hypot(dx, dy) || 1;
+  const ux = dx / d, uy = dy / d;
+  let vx = 0, vy = 0;
+
+  if (e.type === 'drift') {
+    vx = ux * e.spd; vy = uy * e.spd;
+  } else if (e.type === 'wisp') {
+    // Keeps its distance and fires glowing orbs
+    const dir = d > 260 ? 1 : d < 190 ? -1 : 0;
+    vx = ux * e.spd * dir; vy = uy * e.spd * dir;
+    e.shootCd -= dt;
+    if (e.shootCd <= 0 && d < 560) {
+      e.shootCd = 2.4;
+      eshots.push({ x: e.x, y: e.y, vx: ux * 200, vy: uy * 200, life: 3, dmg: 9 });
+    }
+  } else {
+    // Mask: slow stalk, then a fast lunge
+    e.lungeCd -= dt;
+    if (e.lunge > 0) {
+      e.lunge -= dt;
+      vx = e.lx * 470; vy = e.ly * 470;
+    } else {
+      vx = ux * e.spd * 0.6; vy = uy * e.spd * 0.6;
+      if (e.lungeCd <= 0 && d < 260) {
+        e.lunge = 0.35; e.lungeCd = 2.6; e.lx = ux; e.ly = uy;
+      }
+    }
+  }
+
+  e.x += vx * dt;
+  e.y += vy * dt;
+
+  if (e.type !== 'wisp' && d < e.r + P.r && e.touchCd <= 0) {
+    damage(e.dmg);
+    e.touchCd = 0.9;
+  }
+}
+
+// ---------- Player actions ----------
+function fireShard() {
+  P.shotCd = 0.2;
+  const a = P.face;
+  shots.push({
+    x: P.x + Math.cos(a) * 18, y: P.y + Math.sin(a) * 18,
+    vx: Math.cos(a) * 560, vy: Math.sin(a) * 560,
+    life: 1.0, dmg: 14
+  });
+}
+
+function castPulse() {
+  if (state !== 'playing') return;
+  if (P.pulseCd > 0) { showToast('Echo Pulse is still recharging.', 1200); return; }
+  if (P.en < 30) { showToast('Not enough Echo. Shoot, rest, or commune with a shrine.', 2200); return; }
+  P.pulseCd = 6;
+  P.en -= 30;
+  shake = 4;
+  pulses.push({ x: P.x, y: P.y, t: 0, life: 0.6, max: 290, r: 0, hit: new Set() });
+  burst(P.x, P.y, '127,247,255', 18);
+}
+
+function interact() {
+  if (state !== 'playing') return;
+  const s = shrines.find(s => dist(P.x, P.y, s.cx, s.cy) < 90);
+  if (!s) { showToast('Nothing answers here. The city only speaks at its shrines.', 2800); return; }
+  const wait = 25 - (elapsed - s.lastUsed);
+  if (wait > 0) { showToast(`The shrine is still dreaming. Return in ${Math.ceil(wait)}s.`, 2000); return; }
+  s.lastUsed = elapsed;
+  P.hp = Math.min(P.maxHp, P.hp + 35);
+  P.en = P.maxEn;
+  burst(s.cx, s.cy, '255,220,160', 24);
+  showToast(SHRINE_LINES[s.line % SHRINE_LINES.length], 5000);
+  s.line++;
+}
+
+function collectFragment(f) {
+  f.got = true;
+  collected++;
+  burst(f.x, f.y, '127,247,255', 20);
+  const n = frags.indexOf(f) + 1;
+  if (collected === frags.length) {
+    showToast(`Memory ${n}/5 — ${f.lore} All five memories gathered. The clock tower begins to tick.`, 9000);
+  } else {
+    showToast(`Memory ${n}/5 — ${f.lore}`, 7000);
+  }
+}
+
+// ---------- Flow ----------
+const CFG = {
+  title: {
+    h1: 'METALHEART',
+    h2: 'Kona Fields · a city that never quite is',
+    body: 'The city is awake, and its streets remember you even when you do not remember them. Gather five memories, restore your name, and reach the clock tower before the night runs out.',
+    btn: 'Enter the City',
+    controls: 'WASD move · Mouse aim & camera · Left click shoot · Right click hold to walk toward cursor · R Echo Pulse · E shrine'
+  },
+  over: {
+    h1: 'Game Over',
+    h2: 'The city keeps what it can',
+    btn: 'Restart',
+    controls: ''
+  },
+  won: {
+    h1: 'Identity Restored',
+    h2: 'The clock strikes fourteen',
+    body: 'The clock tower’s hands spin home. Every neon sign in MetalHeart flickers at once and spells the same name: Kona Fields. The city was never built around you. It grew around the first thing that wanted to be found, and that thing was you.',
+    btn: 'Play Again',
+    controls: ''
+  }
+};
+
+function showScreen(kind, bodyOverride) {
+  const c = CFG[kind];
+  $('panel').classList.toggle('over', kind === 'over');
+  $('title').textContent = c.h1;
+  $('subtitle').textContent = c.h2;
+  $('body').textContent = bodyOverride !== undefined ? bodyOverride : (c.body || '');
+  $('btn').textContent = c.btn;
+  $('controls').textContent = c.controls || '';
+  $('screen').classList.remove('hidden');
+}
+
+function showToast(msg, ms) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  toastTimer = ms / 1000;
+}
+
+function startRun() {
+  P = makePlayer();
+  enemies = []; shots = []; eshots = []; pulses = []; parts = []; embers = [];
+  frags.forEach(f => { f.got = false; });
+  shrines.forEach(s => { s.lastUsed = -999; s.line = 0; });
+  collected = 0; kills = 0; elapsed = 0; spawnCd = 2; shake = 0;
+  cam.x = clamp(P.x - W / 2, 0, Math.max(0, WORLD - W));
+  cam.y = clamp(P.y - H / 2, 0, Math.max(0, WORLD - H));
+  state = 'playing';
+  $('screen').classList.add('hidden');
+  showToast('Kona wakes in MetalHeart. Something here is waiting to be remembered.', 5000);
+}
+
+function gameOver() {
+  state = 'over';
+  $('toast').classList.remove('show');
+  showScreen('over', `The lanterns dim one by one. Kona’s heart goes quiet on Lantern Lane. Echoes banished: ${kills}.`);
+}
+
+function winGame() {
+  state = 'won';
+  $('toast').classList.remove('show');
+  showScreen('won');
+}
+
+$('btn').addEventListener('click', startRun);
+
+// ---------- Update ----------
+function updateCamera(dt) {
+  const ox = clamp((mouse.x - W / 2) * 0.22, -170, 170);
+  const oy = clamp((mouse.y - H / 2) * 0.22, -120, 120);
+  const tx = clamp(P.x - W / 2 + ox, 0, Math.max(0, WORLD - W));
+  const ty = clamp(P.y - H / 2 + oy, 0, Math.max(0, WORLD - H));
+  const k = 1 - Math.pow(0.0025, dt);
+  cam.x += (tx - cam.x) * k;
+  cam.y += (ty - cam.y) * k;
+}
+
+function update(dt) {
+  elapsed += dt;
+
+  // Timers
+  P.shotCd = Math.max(0, P.shotCd - dt);
+  P.pulseCd = Math.max(0, P.pulseCd - dt);
+  P.inv = Math.max(0, P.inv - dt);
+  P.flash = Math.max(0, P.flash - dt);
+  P.en = Math.min(P.maxEn, P.en + 13 * dt);
+  shake = Math.max(0, shake - dt * 30);
+  if (toastTimer > 0) {
+    toastTimer -= dt;
+    if (toastTimer <= 0) $('toast').classList.remove('show');
+  }
+
+  // Movement: WASD, or hold right mouse to walk toward the cursor
+  let mx = 0, my = 0;
+  if (keys.KeyW || keys.ArrowUp) my -= 1;
+  if (keys.KeyS || keys.ArrowDown) my += 1;
+  if (keys.KeyA || keys.ArrowLeft) mx -= 1;
+  if (keys.KeyD || keys.ArrowRight) mx += 1;
+  if (mouse.right) {
+    const m = mouseWorld();
+    const dx = m.x - P.x, dy = m.y - P.y, d = Math.hypot(dx, dy);
+    if (d > 12) { mx += dx / d; my += dy / d; }
+  }
+  const ml = Math.hypot(mx, my);
+  if (ml > 0) { mx /= ml; my /= ml; }
+  const speed = 175;
+  P.x += mx * speed * dt;
+  P.y += my * speed * dt;
+  P.step += ml * dt * 9;
+  resolveCircle(P);
+
+  // Aim and shoot
+  const m = mouseWorld();
+  P.face = Math.atan2(m.y - P.y, m.x - P.x);
+  if (mouse.down && P.shotCd <= 0) fireShard();
+
+  updateCamera(dt);
+
+  // Spawning
+  spawnCd -= dt;
+  const cap = Math.min(16, 5 + Math.floor(elapsed / 25));
+  if (spawnCd <= 0 && enemies.length < cap) {
+    spawnEnemy();
+    spawnCd = lerp(2.2, 0.8, Math.min(1, elapsed / 180)) * (0.8 + Math.random() * 0.4);
+  }
+
+  // Enemies
+  for (const e of enemies) updateEnemy(e, dt);
+  for (let i = 0; i < enemies.length; i++) {
+    for (let j = i + 1; j < enemies.length; j++) {
+      const a = enemies[i], b = enemies[j];
+      const dx = a.x - b.x, dy = a.y - b.y, d = Math.hypot(dx, dy);
+      const min = a.r + b.r;
+      if (d > 0 && d < min) {
+        const p = (min - d) / 2;
+        a.x += dx / d * p; a.y += dy / d * p;
+        b.x -= dx / d * p; b.y -= dy / d * p;
+      }
+    }
+  }
+  for (const e of enemies) resolveCircle(e);
+
+  // Player shards
+  for (const s of shots) {
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+    s.life -= dt;
+    for (const e of enemies) {
+      if (e.alive && (e.x - s.x) ** 2 + (e.y - s.y) ** 2 < (e.r + 4) ** 2) {
+        hurtEnemy(e, s.dmg);
+        s.life = 0;
+        break;
+      }
+    }
+    if (s.life > 0 && insideAnyWall(s.x, s.y)) s.life = 0;
+  }
+  shots = shots.filter(s => s.life > 0);
+
+  // Echo Pulse rings
+  for (const p of pulses) {
+    p.t += dt;
+    const k = Math.min(1, p.t / p.life);
+    p.r = p.max * (1 - Math.pow(1 - k, 3));
+    for (const e of enemies) {
+      if (!e.alive || p.hit.has(e)) continue;
+      const d = Math.hypot(e.x - p.x, e.y - p.y);
+      if (d < p.r + e.r) {
+        p.hit.add(e);
+        hurtEnemy(e, 42);
+        e.stun = 0.5;
+        const ux = (e.x - p.x) / (d || 1), uy = (e.y - p.y) / (d || 1);
+        e.kx = ux * 260; e.ky = uy * 260; e.kt = 0.22;
+      }
+    }
+  }
+  pulses = pulses.filter(p => p.t < p.life);
+
+  // Enemy orbs
+  for (const s of eshots) {
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+    s.life -= dt;
+    if (dist(s.x, s.y, P.x, P.y) < P.r + 5) {
+      damage(s.dmg);
+      s.life = 0;
+    } else if (insideAnyWall(s.x, s.y)) {
+      s.life = 0;
+    }
+  }
+  eshots = eshots.filter(s => s.life > 0);
+
+  // Embers (health drops)
+  for (const em of embers) {
+    em.t += dt;
+    if (dist(P.x, P.y, em.x, em.y) < 28) {
+      P.hp = Math.min(P.maxHp, P.hp + 8);
+      em.taken = true;
+      burst(em.x, em.y, '255,150,120', 8);
+    }
+  }
+  embers = embers.filter(em => !em.taken && em.t < 12);
+
+  // Memory fragments
+  for (const f of frags) {
+    if (!f.got && dist(P.x, P.y, f.x, f.y) < 30) collectFragment(f);
+  }
+
+  // Goal: clock tower after all memories are gathered
+  if (collected === frags.length) {
+    const cx = clockTower.x + clockTower.w / 2, cy = clockTower.y + clockTower.h / 2;
+    if (dist(P.x, P.y, cx, cy) < 150) { winGame(); return; }
+  }
+
+  // Particles
+  for (const p of parts) {
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vx *= 0.92; p.vy *= 0.92;
+    p.life -= dt;
+  }
+  parts = parts.filter(p => p.life > 0);
+
+  enemies = enemies.filter(e => e.alive);
+
+  if (P.hp <= 0) { gameOver(); }
+}
+
+// ---------- Rendering helpers ----------
+function glow(x, y, r, rgb, a) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(${rgb},${a})`);
+  g.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.fill();
+}
+
+function drawSky() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#07040f');
+  g.addColorStop(0.55, '#1b0b33');
+  g.addColorStop(0.85, '#3d1044');
+  g.addColorStop(1, '#5a1648');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  // Moon
+  const mx = W * 0.82, my = H * 0.16;
+  glow(mx, my, 140, '255,200,230', 0.22);
+  ctx.fillStyle = '#ffe9f6';
+  ctx.beginPath(); ctx.arc(mx, my, 34, 0, TAU); ctx.fill();
+
+  // Stars
+  for (const s of stars) {
+    const a = 0.35 + 0.35 * Math.sin(t * 2 + s.p);
+    ctx.fillStyle = `rgba(230,220,255,${a})`;
+    ctx.beginPath(); ctx.arc(s.x * W, s.y * H * 0.7, s.r, 0, TAU); ctx.fill();
+  }
+
+  // Drifting sky lanterns
+  for (const l of skyLanterns) {
+    const y = H + 30 - ((t * 14 * l.s + l.p * (H + 60)) % (H + 60));
+    const x = l.x * W + Math.sin(t * 0.8 + l.p * 10) * 18;
+    glow(x, y, 26, '255,150,90', 0.35);
+    ctx.fillStyle = 'rgba(255,170,110,0.85)';
+    ctx.beginPath(); ctx.arc(x, y, 4, 0, TAU); ctx.fill();
+  }
+
+  // Horizon haze
+  glow(W * 0.5, H, W * 0.7, '255,60,150', 0.16);
+}
+
+function drawGround() {
+  ctx.fillStyle = '#0d0917';
+  ctx.fillRect(0, 0, WORLD, WORLD);
+
+  // Zone tints
+  for (const z of Object.values(ZONES)) {
+    const cx = (z.x1 + z.x2) / 2, cy = (z.y1 + z.y2) / 2;
+    glow(cx, cy, Math.max(z.x2 - z.x1, z.y2 - z.y1) * 0.8, z.col, 0.12);
+  }
+
+  // Grid (only the visible part)
+  const gs = 96;
+  const x0 = Math.floor(cam.x / gs) * gs, y0 = Math.floor(cam.y / gs) * gs;
+  const x1 = cam.x + W, y1 = cam.y + H;
+  ctx.strokeStyle = 'rgba(140,90,220,0.08)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = x0; x <= x1; x += gs) { ctx.moveTo(x, y0); ctx.lineTo(x, y1); }
+  for (let y = y0; y <= y1; y += gs) { ctx.moveTo(x0, y); ctx.lineTo(x1, y); }
+  ctx.stroke();
+
+  // Edge of the city
+  ctx.strokeStyle = 'rgba(255,60,140,0.4)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(0, 0, WORLD, WORLD);
+}
+
+function drawDecor() {
+  for (const d of decor) {
+    if (d.kind === 'puddle') {
+      ctx.fillStyle = `rgba(${d.c},0.10)`;
+      ctx.beginPath(); ctx.ellipse(d.x, d.y, d.rx, d.ry, 0, 0, TAU); ctx.fill();
+    } else if (d.kind === 'lantern') {
+      const f = 0.7 + 0.3 * Math.sin(t * 5 + d.ph);
+      glow(d.x, d.y, 46, '255,120,90', 0.35 * f);
+      ctx.fillStyle = '#ff7a5c';
+      ctx.beginPath(); ctx.arc(d.x, d.y, 5, 0, TAU); ctx.fill();
+    }
+  }
+}
+
+function drawTorii(cx, cy) {
+  const base = cy + 26;
+  ctx.fillStyle = '#c4262e';
+  ctx.fillRect(cx - 46, base - 58, 8, 60);
+  ctx.fillRect(cx + 38, base - 58, 8, 60);
+  ctx.fillRect(cx - 58, base - 62, 116, 9);
+  ctx.fillStyle = '#1a0a10';
+  ctx.fillRect(cx - 62, base - 66, 124, 5);
+  ctx.fillRect(cx - 40, base - 44, 80, 6);
+}
+
+function drawBuilding(b) {
+  const p = PAL[b.kind];
+  const top = b.y - b.hgt;
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(b.x + 8, b.y + 6, b.w, b.h);
+
+  // Gothic spire, behind everything
+  if (b.kind === 'gothic') {
+    const sh = 50 + b.w * 0.5;
+    ctx.fillStyle = '#2e2958';
+    ctx.beginPath();
+    ctx.moveTo(b.x + b.w * 0.2, top + 2);
+    ctx.lineTo(b.x + b.w / 2, top - sh);
+    ctx.lineTo(b.x + b.w * 0.8, top + 2);
+    ctx.fill();
+    glow(b.x + b.w / 2, top - sh, 14, '127,247,255', 0.3 + 0.2 * Math.sin(t * 2 + b.id));
+  }
+
+  // Body silhouette
+  ctx.fillStyle = p.body;
+  ctx.fillRect(b.x, top, b.w, b.hgt + b.h);
+
+  // Roof: pitched for houses and shrines, flat top face for the rest
+  if (b.kind === 'house' || b.kind === 'shrine') {
+    const peak = b.kind === 'house' ? 26 : 18;
+    ctx.fillStyle = p.roof;
+    ctx.beginPath();
+    ctx.moveTo(b.x - 6, top + 2);
+    ctx.lineTo(b.x + b.w / 2, top - peak);
+    ctx.lineTo(b.x + b.w + 6, top + 2);
+    ctx.fill();
+    ctx.fillRect(b.x - 6, top - 1, b.w + 12, 5);
+  } else {
+    ctx.fillStyle = p.roof;
+    ctx.fillRect(b.x, top, b.w, b.h);
+  }
+
+  // Windows on the front face
+  const fy0 = top + b.h + 14, fy1 = b.y + b.h - 6;
+  const rows = Math.max(0, Math.floor((fy1 - fy0) / 16));
+  const cols = Math.max(1, Math.floor((b.w - 10) / 14));
+  const cw = (b.w - 10) / cols;
+  if (rows > 0) {
+    for (let i = 0; i < cols; i++) {
+      for (let j = 0; j < rows; j++) {
+        const seed = b.id * 97 + i * 13 + j * 31;
+        const wx = b.x + 5 + i * cw + cw * 0.25;
+        const wy = fy0 + j * 16;
+        const ww = cw * 0.5;
+        if (hash(seed) < 0.42) {
+          ctx.fillStyle = 'rgba(0,0,0,0.35)';
+          ctx.fillRect(wx, wy, ww, 9);
+          continue;
+        }
+        const col = p.lit[Math.floor(hash(seed + 3) * p.lit.length)];
+        const flick = b.kind === 'neon' ? 0.65 + 0.35 * Math.sin(t * 4 + seed) : 0.9;
+        ctx.fillStyle = `rgba(${col},${flick})`;
+        ctx.fillRect(wx, wy, ww, 9);
+      }
+    }
+  }
+
+  // Neon sign band on the front face (flickers)
+  if (b.kind === 'neon') {
+    const on = Math.sin(t * (2 + (b.id % 4)) + b.id) > -0.9;
+    if (on) {
+      glow(b.x + b.w / 2, top + b.h + 5, b.w * 0.7, b.sign, 0.35);
+      ctx.fillStyle = `rgb(${b.sign})`;
+    } else {
+      ctx.fillStyle = 'rgba(60,40,70,0.9)';
+    }
+    ctx.fillRect(b.x + 4, top + b.h + 1, b.w - 8, 7);
+  }
+
+  // A few houses have an eye in a window, watching the street
+  if (b.kind === 'house' && hash(b.id + 7) > 0.85 && rows > 0) {
+    const ex = b.x + b.w / 2, ey = fy0 + 6;
+    ctx.fillStyle = 'rgba(240,240,255,0.95)';
+    ctx.beginPath(); ctx.arc(ex, ey, 4.5, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#0b0814';
+    ctx.beginPath(); ctx.arc(ex + Math.sin(t) * 1.2, ey, 2, 0, TAU); ctx.fill();
+  }
+}
+
+function drawClockTower() {
+  const c = clockTower;
+  const cx = c.x + c.w / 2;
+  const top = c.y - c.hgt;
+  const ready = collected === frags.length;
+
+  if (ready) {
+    const g = ctx.createLinearGradient(0, top - 1000, 0, top);
+    g.addColorStop(0, 'rgba(127,247,255,0)');
+    g.addColorStop(1, `rgba(127,247,255,${0.25 + 0.15 * Math.sin(t * 3)})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(cx - 40, top - 1000, 80, 1000);
+  }
+
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.fillRect(c.x + 10, c.y + 8, c.w, c.h);
+  ctx.fillStyle = '#231c38';
+  ctx.fillRect(c.x, top, c.w, c.hgt + c.h);
+  ctx.fillStyle = '#3a3160';
+  ctx.fillRect(c.x, top, c.w, c.h);
+  ctx.fillStyle = '#2e2958';
+  ctx.beginPath();
+  ctx.moveTo(c.x + 20, top);
+  ctx.lineTo(cx, top - 150);
+  ctx.lineTo(c.x + c.w - 20, top);
+  ctx.fill();
+
+  // Clock face on the front
+  const fy = top + c.h + c.hgt / 2;
+  ctx.fillStyle = '#f3e6ff';
+  ctx.beginPath(); ctx.arc(cx, fy, 40, 0, TAU); ctx.fill();
+  ctx.strokeStyle = '#241a3a';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  // Hands run backwards
+  const hourA = -t * 0.35 - Math.PI / 2;
+  const minA = -t * 2.4 - Math.PI / 2;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(cx, fy); ctx.lineTo(cx + Math.cos(hourA) * 20, fy + Math.sin(hourA) * 20);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx, fy); ctx.lineTo(cx + Math.cos(minA) * 32, fy + Math.sin(minA) * 32);
+  ctx.stroke();
+
+  // Glowing door
+  if (ready) glow(cx, c.y + c.h - 12, 60, '127,247,255', 0.5);
+  ctx.fillStyle = ready ? '#bff9ff' : '#1a1428';
+  ctx.fillRect(cx - 16, c.y + c.h - 26, 32, 26);
+}
+
+function drawFragments() {
+  for (const f of frags) {
+    if (f.got) continue;
+    const y = f.y + Math.sin(t * 3 + f.x) * 3;
+    glow(f.x, y, 26, '127,247,255', 0.35 + 0.15 * Math.sin(t * 4));
+    ctx.save();
+    ctx.translate(f.x, y);
+    ctx.rotate(t * 1.5);
+    ctx.fillStyle = '#d8fdff';
+    ctx.strokeStyle = '#7ff7ff';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.rect(-6, -6, 12, 12); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawEnemy(e) {
+  ctx.save();
+  ctx.translate(e.x, e.y);
+  const col = e.flash > 0 ? '#ffffff' : `rgb(${e.color})`;
+
+  if (e.type === 'drift') {
+    glow(0, 0, 24, e.color, 0.25);
+    const wob = Math.sin(t * 6 + e.x) * 3;
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.arc(0, 0, e.r, 0, TAU);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-e.r * 0.6, e.r * 0.6);
+    ctx.lineTo(0, e.r + 6 + wob);
+    ctx.lineTo(e.r * 0.6, e.r * 0.6);
+    ctx.fill();
+    ctx.fillStyle = '#120c24';
+    ctx.beginPath(); ctx.arc(-4, -2, 2, 0, TAU); ctx.arc(4, -2, 2, 0, TAU); ctx.fill();
+  } else if (e.type === 'wisp') {
+    glow(0, 0, 28, e.color, 0.4);
+    const s = e.r * 1.3;
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(0, -s); ctx.lineTo(s * 0.7, 0); ctx.lineTo(0, s); ctx.lineTo(-s * 0.7, 0);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#fff6e0';
+    ctx.beginPath(); ctx.arc(0, 0, 3, 0, TAU); ctx.fill();
+  } else {
+    glow(0, 0, 26, e.color, 0.2);
+    if (e.lunge > 0) {
+      ctx.strokeStyle = 'rgba(255,45,85,0.6)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-e.lx * 22, -e.ly * 22); ctx.lineTo(-e.lx * 40, -e.ly * 40); ctx.stroke();
+    }
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(-e.r, -e.r, e.r * 2, e.r * 2.2, 5);
+    else ctx.rect(-e.r, -e.r, e.r * 2, e.r * 2.2);
+    ctx.fill();
+    ctx.fillStyle = '#ff2d55';
+    ctx.fillRect(-7, -4, 14, 3);
+  }
+
+  // Health bar when damaged
+  if (e.hp < e.hpMax) {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(-e.r, -e.r - 9, e.r * 2, 3);
+    ctx.fillStyle = '#ff4d6d';
+    ctx.fillRect(-e.r, -e.r - 9, e.r * 2 * (e.hp / e.hpMax), 3);
+  }
+  ctx.restore();
+}
+
+function drawPlayer() {
+  const x = P.x, y = P.y + Math.sin(P.step) * 1.2, r = P.r;
+  ctx.save();
+  if (P.inv > 0 && Math.floor(t * 20) % 2 === 0) ctx.globalAlpha = 0.4;
+
+  // Heart aura
+  glow(x, y, 34, '127,247,255', 0.25 + 0.12 * Math.sin(t * 3));
+
+  // Body
+  ctx.fillStyle = P.flash > 0 ? '#ff5a6a' : '#e9dcff';
+  ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+
+  // Dark hair covering the back half
+  ctx.fillStyle = '#16122a';
+  ctx.beginPath(); ctx.arc(x, y, r, P.face + Math.PI * 0.6, P.face + Math.PI * 1.4); ctx.fill();
+
+  // Cyan ribbon on the back of the head
+  const bx = x + Math.cos(P.face + Math.PI) * r, by = y + Math.sin(P.face + Math.PI) * r;
+  ctx.fillStyle = '#7ff7ff';
+  ctx.beginPath(); ctx.arc(bx, by, 3.5, 0, TAU); ctx.fill();
+
+  // Eyes, facing the aim direction
+  const fx = Math.cos(P.face), fy = Math.sin(P.face);
+  const px = -fy, py = fx;
+  ctx.fillStyle = '#0b0814';
+  for (const side of [-3.5, 3.5]) {
+    ctx.beginPath();
+    ctx.arc(x + fx * 7 + px * side, y + fy * 7 + py * side, 1.8, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawEnemiesAndShots() {
+  for (const e of enemies) drawEnemy(e);
+
+  // Player shards
+  ctx.lineCap = 'round';
+  for (const s of shots) {
+    glow(s.x, s.y, 10, '127,247,255', 0.5);
+    ctx.strokeStyle = '#7ff7ff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(s.x - s.vx * 0.02, s.y - s.vy * 0.02);
+    ctx.lineTo(s.x, s.y);
+    ctx.stroke();
+  }
+
+  // Enemy orbs
+  for (const s of eshots) {
+    glow(s.x, s.y, 14, '255,170,80', 0.5);
+    ctx.fillStyle = '#ffd08a';
+    ctx.beginPath(); ctx.arc(s.x, s.y, 5, 0, TAU); ctx.fill();
+  }
+
+  // Health embers
+  for (const em of embers) {
+    const k = 0.7 + 0.3 * Math.sin(t * 6 + em.t);
+    glow(em.x, em.y, 18, '255,120,170', 0.4 * k);
+    ctx.fillStyle = '#ff9ab8';
+    ctx.beginPath(); ctx.arc(em.x, em.y, 4, 0, TAU); ctx.fill();
+  }
+
+  // Echo Pulse rings
+  for (const p of pulses) {
+    const k = Math.min(1, p.t / p.life);
+    const a = 1 - k;
+    glow(p.x, p.y, p.r, '127,247,255', 0.12 * a);
+    ctx.strokeStyle = `rgba(127,247,255,${a})`;
+    ctx.lineWidth = 4 * a + 1;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = `rgba(255,64,160,${a * 0.6})`;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 0.8, 0, TAU); ctx.stroke();
+  }
+}
+
+function drawParticles() {
+  for (const p of parts) {
+    ctx.fillStyle = `rgba(${p.color},${Math.max(0, p.life / p.max)})`;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, TAU); ctx.fill();
+  }
+}
+
+function drawWorld() {
+  // Culling bounds in world space
+  const vx0 = cam.x - 200, vy0 = cam.y - 300, vx1 = cam.x + W + 200, vy1 = cam.y + H + 200;
+
+  drawGround();
+  drawDecor();
+
+  for (const b of blds) {
+    if (b.x > vx1 || b.x + b.w < vx0 || b.y - b.hgt - 200 > vy1 || b.y + b.h < vy0) continue;
+    drawBuilding(b);
+  }
+
+  for (const s of shrines) drawTorii(s.cx, s.cy);
+  drawClockTower();
+  drawFragments();
+  drawEnemiesAndShots();
+  if (P) drawPlayer();
+  drawParticles();
+}
+
+function drawRain() {
+  ctx.strokeStyle = 'rgba(190,170,255,0.16)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (const r of rain) {
+    const x = ((r.x * W + t * 90 * r.s) % W + W) % W;
+    const y = ((r.y * H + t * 900 * r.s) % H + H) % H;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - 3, y + 12);
+  }
+  ctx.stroke();
+}
+
+function drawVignette() {
+  const ratio = P ? P.hp / P.maxHp : 1;
+  const bpm = 58 + (1 - ratio) * 90;
+  const beat = Math.pow(Math.max(0, Math.sin(t * TAU * bpm / 60)), 12);
+  const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, `rgba(12,0,24,${0.55 + 0.12 * beat})`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  // Heartbeat tint at the edges, stronger when hurt
+  if (state === 'playing' && beat > 0.01) {
+    const h = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.5, W / 2, H / 2, Math.max(W, H) * 0.7);
+    h.addColorStop(0, 'rgba(255,60,140,0)');
+    h.addColorStop(1, `rgba(255,60,140,${(0.04 + (1 - ratio) * 0.1) * beat})`);
+    ctx.fillStyle = h;
+    ctx.fillRect(0, 0, W, H);
+  }
+  if (P && P.flash > 0) {
+    ctx.fillStyle = `rgba(255,40,70,${0.25 * P.flash / 0.3})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+function drawCompass() {
+  if (state !== 'playing') return;
+  let target = null;
+  if (collected < frags.length) {
+    let best = Infinity;
+    for (const f of frags) {
+      if (f.got) continue;
+      const d = dist(P.x, P.y, f.x, f.y);
+      if (d < best) { best = d; target = { x: f.x, y: f.y }; }
+    }
+  } else {
+    target = { x: clockTower.x + clockTower.w / 2, y: clockTower.y + clockTower.h / 2 };
+  }
+  if (!target) return;
+
+  const px = P.x - cam.x, py = P.y - cam.y;
+  const tx = target.x - cam.x, ty = target.y - cam.y;
+  if (tx > 20 && tx < W - 20 && ty > 20 && ty < H - 20) return; // already on screen
+
+  const ang = Math.atan2(ty - py, tx - px);
+  const ax = W / 2 + Math.cos(ang) * (W / 2 - 60);
+  const ay = H / 2 + Math.sin(ang) * (H / 2 - 60);
+  const meters = Math.round(dist(P.x, P.y, target.x, target.y) / 10);
+
+  ctx.save();
+  ctx.translate(ax, ay);
+  ctx.rotate(ang);
+  ctx.fillStyle = collected < frags.length ? '#7ff7ff' : '#ffd08a';
+  ctx.beginPath();
+  ctx.moveTo(12, 0); ctx.lineTo(-8, -7); ctx.lineTo(-8, 7);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(244,234,255,0.85)';
+  ctx.font = '12px "Trebuchet MS", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(`${meters} m`, ax, ay + 22);
+  ctx.textAlign = 'start';
+}
+
+function drawReticle() {
+  if (state !== 'playing') return;
+  const k = P.shotCd > 0 ? 1.4 : 1;
+  ctx.strokeStyle = 'rgba(127,247,255,0.85)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(mouse.x, mouse.y, 9 * k, 0, TAU); ctx.stroke();
+  ctx.fillStyle = '#7ff7ff';
+  ctx.fillRect(mouse.x - 1, mouse.y - 1, 2, 2);
+}
+
+function updateHUD() {
+  if (!P) return;
+  $('hpFill').style.width = (P.hp / P.maxHp * 100) + '%';
+  $('enFill').style.width = (P.en / P.maxEn * 100) + '%';
+  $('hpText').textContent = Math.ceil(P.hp) + ' / ' + P.maxHp;
+  $('enText').textContent = Math.floor(P.en) + ' / ' + P.maxEn;
+  $('fragText').textContent = collected + ' / ' + frags.length;
+  $('abState').textContent = P.pulseCd > 0 ? P.pulseCd.toFixed(1) + 's' : (P.en < 30 ? 'low echo' : 'ready');
+}
+
+function render() {
+  drawSky();
+
+  ctx.save();
+  const sx = shake ? (Math.random() - 0.5) * shake : 0;
+  const sy = shake ? (Math.random() - 0.5) * shake : 0;
+  ctx.translate(Math.round(-cam.x + sx), Math.round(-cam.y + sy));
+  drawWorld();
+  ctx.restore();
+
+  drawRain();
+  drawVignette();
+  drawCompass();
+  drawReticle();
+  updateHUD();
+}
+
+// ---------- Boot ----------
+buildCity();
+P = makePlayer();
+cam.x = clamp(P.x - W / 2, 0, Math.max(0, WORLD - W));
+cam.y = clamp(P.y - H / 2, 0, Math.max(0, WORLD - H));
+showScreen('title');
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  t += dt;
+  if (state === 'playing') update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
