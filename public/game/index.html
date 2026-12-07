@@ -114,6 +114,8 @@
     transition: width 0.15s linear;
   }
   #hpFill { background: linear-gradient(90deg, #ff4d6d, #ff9a8b); }
+  #selfFill { background: linear-gradient(90deg, #8a4dff, #ff7adc); }
+  #selfFill.low { background: linear-gradient(90deg, #ff2d55, #ff7a7a); }
   #enFill { background: linear-gradient(90deg, #3aa0ff, #5ee7ff); }
   #fragCount {
     position: absolute;
@@ -147,6 +149,50 @@
     font-weight: bold;
   }
   #abState { opacity: 0.85; min-width: 70px; }
+  #distortPanel {
+    position: absolute;
+    bottom: 62px;
+    left: 16px;
+    padding: 10px 14px;
+    background: var(--panel);
+    border-radius: 12px;
+    font-size: 14px;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  #distState { opacity: 0.85; min-width: 70px; }
+  #realm {
+    position: absolute;
+    top: 56px;
+    right: 16px;
+    padding: 6px 12px;
+    background: var(--panel);
+    border-radius: 10px;
+    font-size: 12px;
+    letter-spacing: 0.2em;
+  }
+  #realm.distorted { color: #ff7adc; }
+  #realm.supernatural { color: #ff4d6d; }
+  body[data-realm="distorted"] #vignette {
+    background: radial-gradient(ellipse at center, transparent 40%, rgba(70, 0, 90, 0.85) 100%);
+  }
+  body[data-realm="supernatural"] #vignette {
+    background: radial-gradient(ellipse at center, transparent 30%, rgba(40, 0, 6, 0.92) 100%);
+  }
+  body[data-realm="distorted"] #stage { filter: hue-rotate(-6deg) saturate(1.1); }
+  body[data-realm="supernatural"] #stage { filter: saturate(0.85) contrast(1.1); }
+  body[data-realm="distorted"] #stage::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 1;
+    background: linear-gradient(to bottom, transparent 47%, rgba(255, 122, 220, 0.12) 50%, transparent 53%);
+    background-size: 100% 240%;
+    animation: veil 2.8s linear infinite;
+  }
+  @keyframes veil { from { background-position: 0 100%; } to { background-position: 0 0; } }
   #toast {
     position: absolute;
     left: 50%;
@@ -308,16 +354,20 @@
 
 <div id="hud" aria-hidden="true">
   <div id="status">
-    <div class="name">Kona Fields</div>
+    <div class="name" id="ownName">Kona Fields</div>
     <div class="label"><span>Heart</span><span id="hpText"></span></div>
     <div class="bar"><div id="hpFill"></div></div>
     <div class="label"><span>Echo</span><span id="enText"></span></div>
     <div class="bar"><div id="enFill"></div></div>
+    <div class="label"><span>Self</span><span id="selfText"></span></div>
+    <div class="bar"><div id="selfFill"></div></div>
   </div>
   <div id="fragCount">Memories <span id="fragText">0 / 5</span></div>
+  <div id="realm">ORDINARY</div>
+  <div id="distortPanel"><span class="key">F</span><span>Distorted</span><span id="distState">tap in</span></div>
   <div id="ability"><span class="key">R</span><span>Echo Pulse</span><span id="abState">ready</span></div>
   <div id="toast"></div>
-  <div id="hint">WASD move · Mouse aim · Left click shoot · Hold right click to walk<br>E commune with shrine · R Echo Pulse</div>
+  <div id="hint">WASD move · Mouse aim · Left click shoot · Hold right click to walk<br>F reach between the lines · E speak, commune, cross a seam · R Echo Pulse</div>
 </div>
 <div id="reticle" aria-hidden="true"></div>
 
@@ -394,12 +444,39 @@ const PAL = {
 };
 
 // ================= City layout (2D footprints; heights are 3D only) =================
-const walls = [];   // blocking footprints (buildings, shrines, clock tower)
-const blds = [];    // building records (drawn in 3D)
-const decor = [];   // non-blocking: lanterns, puddles
-const frags = [];   // memory fragments
-const shrines = [];
+// Live world arrays. They point at the Ordinary city or the Supernatural pocket (see loadWorld)
+let walls = [];     // blocking footprints (buildings, shrines, clock tower)
+let blds = [];      // building records (drawn in 3D)
+let decor = [];     // non-blocking: lanterns, puddles
+let frags = [];     // memory fragments
+let shrines = [];
 let clockTower = null;
+let curSize = WORLD, curGrid = WORLD / CELL;   // size and room grid of the active world
+let seamB = null;     // the abandoned apartment: the Distorted bridge
+let hall = null;      // Distorted-only corridor running south out of the seam building
+let hallBarrier = null; // invisible wall keeping the corridor shut outside the Distorted
+let hallGate = null;  // end of the corridor: the way into the Supernatural
+let hollow = null;    // the unfamiliar presence in the corridor
+const ORD = {};       // stored Ordinary world (filled at the end of buildCity)
+
+// The Supernatural pocket: the gothic structure under the seam building. Its own walls, sky and laws.
+const SUP = {
+  size: 800, grid: 2,
+  spawn: { x: 400, y: 420 },
+  stone: { x: 400, y: 540 },
+  gate: { x: 360, y: 700, w: 80, h: 50 },
+  blds: [
+    { x: 250, y: 150, w: 300, h: 230, hgt: 300, kind: 'gothic', id: 900 },
+    { x: 110, y: 470, w: 56, h: 56, hgt: 150, kind: 'gothic', id: 901 },
+    { x: 634, y: 470, w: 56, h: 56, hgt: 150, kind: 'gothic', id: 902 },
+    { x: 110, y: 600, w: 56, h: 56, hgt: 110, kind: 'gothic', id: 903 },
+    { x: 634, y: 600, w: 56, h: 56, hgt: 110, kind: 'gothic', id: 904 }
+  ],
+  decor: [], frags: [], shrines: [], clock: null
+};
+SUP.walls = SUP.blds;
+const inRect = (x, y, r) => !!r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+const center = r => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 
 const overlapR = (a, b, pad) => !(a.x + a.w + pad <= b.x || b.x + b.w + pad <= a.x || a.y + a.h + pad <= b.y || b.y + b.h + pad <= a.y);
 function insideAnyWall(x, y, pad = 0) {
@@ -444,8 +521,28 @@ function addShrine(cx, cy) {
   shrines.push({ cx, cy, lastUsed: -999, line: 0 });
 }
 
+// The abandoned apartment: the Distorted bridge. A lanes house with open ground to its south,
+// so the corridor the Distorted reveals has room to run.
+function pickSeam() {
+  const z = ZONES.lanes;
+  const cands = blds.filter(b => b.kind === 'house' && b.x >= z.x1 && b.x <= z.x2 && b.y >= z.y1 && b.y <= z.y2);
+  cands.sort((a, b) => dist(a.x, a.y, 760, 2440) - dist(b.x, b.y, 760, 2440));
+  for (const b of cands) {
+    const strip = { x: b.x + b.w / 2 - 16, y: b.y + b.h, w: 32, h: 240 };
+    if (strip.y + strip.h > WORLD - 60) continue;
+    if (walls.some(o => o !== b && overlapR(o, strip, 0))) continue;
+    b.seam = true;
+    seamB = b;
+    hall = strip;
+    hallGate = { x: strip.x - 24, y: strip.y + strip.h - 50, w: strip.w + 48, h: 50 };
+    hollow = { x: strip.x + strip.w / 2 + 34, y: strip.y + strip.h * 0.35 };
+    hallBarrier = { x: strip.x, y: strip.y, w: strip.w, h: strip.h, hgt: 0, kind: 'barrier', id: -2 };
+    return;
+  }
+}
+
 function buildCity() {
-  walls.length = 0; blds.length = 0; decor.length = 0; frags.length = 0; shrines.length = 0;
+  walls = []; blds = []; decor = []; frags = []; shrines = [];
 
   // Goal: the clock tower (south-east)
   clockTower = { x: 2510, y: 2470, w: 180, h: 180, hgt: 240, kind: 'clock', id: -1 };
@@ -492,6 +589,10 @@ function buildCity() {
       }
     }
   });
+
+  pickSeam();
+  if (hallBarrier) walls.push(hallBarrier);   // the corridor stays shut until the veil opens it
+  Object.assign(ORD, { walls, blds, decor, frags, shrines, clock: clockTower, size: WORLD, grid: GRID });
 }
 
 // ================= Renderers, textures and materials =================
@@ -520,7 +621,7 @@ function setRoomCamera(rx, ry) {
   cam3.updateMatrixWorld();
 }
 // Returns the room index (row * GRID + column) for a world position
-const roomOf = (x, y) => clamp(Math.floor(y / CELL), 0, GRID - 1) * GRID + clamp(Math.floor(x / CELL), 0, GRID - 1);
+const roomOf = (x, y) => clamp(Math.floor(y / CELL), 0, curGrid - 1) * curGrid + clamp(Math.floor(x / CELL), 0, curGrid - 1);
 
 // World (x, y) maps to 3D (x, height, z = y)
 const mesh = (geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); return m; };
@@ -550,13 +651,16 @@ const glowTex = paintTex(64, 64, (g, w, h) => {
   g.fillRect(0, 0, w, h);
 });
 const glowMats = new Map();
-function glowSprite(col, size) {
+function glowMat(col) {
   let m = glowMats.get(col);
   if (!m) {
     m = new THREE.SpriteMaterial({ map: glowTex, color: colorOf(col), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
     glowMats.set(col, m);
   }
-  const s = new THREE.Sprite(m);
+  return m;
+}
+function glowSprite(col, size) {
+  const s = new THREE.Sprite(glowMat(col));
   s.scale.set(size, size, 1);
   return s;
 }
@@ -607,6 +711,58 @@ const groundTex = paintTex(1024, 1024, (g, w, h) => {
   g.strokeRect(0, 0, w, h);
 });
 
+// Distorted sky and Supernatural palette for the baked plates
+const distSkyTex = paintTex(256, 144, (g, w, h) => {
+  const gr = g.createLinearGradient(0, 0, 0, h);
+  gr.addColorStop(0, '#120318');
+  gr.addColorStop(0.5, '#3a0f4a');
+  gr.addColorStop(1, '#8a1f78');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 40; i++) {
+    g.fillStyle = `rgba(255,190,240,${0.2 + Math.random() * 0.5})`;
+    g.fillRect(Math.random() * w, Math.random() * h * 0.6, 1, 1);
+  }
+});
+const supSkyTex = paintTex(256, 144, (g, w, h) => {
+  const gr = g.createLinearGradient(0, 0, 0, h);
+  gr.addColorStop(0, '#05010a');
+  gr.addColorStop(0.6, '#2a0612');
+  gr.addColorStop(1, '#4a0f1c');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, w, h);
+});
+const supGroundTex = paintTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#140b16';
+  g.fillRect(0, 0, w, h);
+  g.strokeStyle = 'rgba(255,70,90,0.55)';
+  g.lineWidth = 2;
+  for (let i = 0; i < 26; i++) {
+    let x = Math.random() * w, y = Math.random() * h;
+    g.beginPath();
+    g.moveTo(x, y);
+    for (let k = 0; k < 6; k++) {
+      x += (Math.random() - 0.5) * 90;
+      y += (Math.random() - 0.5) * 90;
+      g.lineTo(x, y);
+    }
+    g.stroke();
+  }
+});
+// Glyphs that bloom on the veil: sigil, triangle, ladder, spiral, eye, brackets
+const symTexes = [0, 1, 2, 3, 4, 5].map(i => paintTex(64, 64, g => {
+  g.strokeStyle = '#ff7adc'; g.lineWidth = 5; g.lineCap = 'round';
+  g.beginPath();
+  if (i === 0) { g.arc(32, 32, 20, 0, TAU); g.moveTo(32, 12); g.lineTo(32, 52); }
+  else if (i === 1) { g.moveTo(32, 8); g.lineTo(56, 52); g.lineTo(8, 52); g.closePath(); }
+  else if (i === 2) { for (let k = 0; k < 4; k++) { g.moveTo(14, 14 + k * 12); g.lineTo(50, 14 + k * 12); } }
+  else if (i === 3) { g.arc(32, 32, 18, 0.3, TAU * 0.9); g.moveTo(32, 32); g.lineTo(52, 32); }
+  else if (i === 4) { g.ellipse(32, 32, 22, 12, 0, 0, TAU); g.moveTo(40, 32); g.arc(32, 32, 8, 0, TAU); }
+  else { g.moveTo(20, 10); g.lineTo(10, 32); g.lineTo(20, 54); g.moveTo(44, 10); g.lineTo(54, 32); g.lineTo(44, 54); }
+  g.stroke();
+}));
+const symMat = i => basic('#ffffff', { map: symTexes[i % symTexes.length], transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+
 // Shared geometry and materials
 const SHOT_GEO = new THREE.BoxGeometry(1.6, 1.6, 12);
 const ORB_GEO = new THREE.IcosahedronGeometry(4, 0);
@@ -624,7 +780,8 @@ const fragMat = basic('#d8fdff');
 const PART_MAX = 240;
 let partMesh = null;
 let clockView = null;
-const plates = [];   // one painted 640x360 background per room
+let hollowView = null;
+const plateSets = { ordinary: [], distorted: [], supernatural: [] };   // painted 640x360 plates, one per room, per realm
 
 function addLights(scene) {
   scene.add(new THREE.AmbientLight('#8a7ab8', 1.5));
@@ -635,6 +792,13 @@ function addLights(scene) {
 const bakeScene = new THREE.Scene();
 bakeScene.background = skyTex;
 addLights(bakeScene);
+// The Distorted and the Supernatural are separate baked scenes, shot from the same room cameras
+const distScene = new THREE.Scene();
+distScene.background = distSkyTex;
+addLights(distScene);
+const superScene = new THREE.Scene();
+superScene.background = supSkyTex;
+addLights(superScene);
 const overlay = new THREE.Scene();
 addLights(overlay);
 
@@ -751,38 +915,115 @@ function decorGroup(d) {
   return g;
 }
 
-function buildBakedWorld() {
+// The living city, baked for the Ordinary and again for the Distorted. The veil overlays the seam building; it stays solid.
+function addCityTo(scene) {
   const ground = mesh(new THREE.PlaneGeometry(WORLD, WORLD), new THREE.MeshBasicMaterial({ map: groundTex }), WORLD / 2, 0, WORLD / 2);
   ground.rotation.x = -Math.PI / 2;
-  bakeScene.add(ground);
-  for (const b of blds) bakeScene.add(buildingMesh(b));
-  bakeScene.add(clockBakeGroup());
-  for (const s of shrines) bakeScene.add(toriiGroup(s.cx, s.cy));
-  for (const d of decor) bakeScene.add(decorGroup(d));
+  scene.add(ground);
+  for (const b of ORD.blds) scene.add(buildingMesh(b));
+  scene.add(clockBakeGroup());
+  for (const s of ORD.shrines) scene.add(toriiGroup(s.cx, s.cy));
+  for (const d of ORD.decor) scene.add(decorGroup(d));
+}
 
-  // Bake every room once. Each plate is a flat 2D image, like a PS2 pre-rendered background.
-  for (let i = 0; i < GRID * GRID; i++) {
-    setRoomCamera(i % GRID, Math.floor(i / GRID));
-    bakeRenderer.render(bakeScene, cam3);
+// What the veil shows: a ghost seam building, a corridor running past its walls, and glyphs on the ground and walls
+function addDistortionTo(scene) {
+  if (!seamB) return;   // no seam found in this layout: the veil has nothing to show
+  const b = seamB, hh = bH(b), cx = b.x + b.w / 2, cz = b.y + b.h / 2;
+  const pink = colorOf('255,122,220');
+  scene.add(mesh(new THREE.BoxGeometry(b.w, hh, b.h), new THREE.MeshBasicMaterial({ color: pink, transparent: true, opacity: 0.14, depthWrite: false }), cx, hh / 2, cz));
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(b.w, hh, b.h)), new THREE.LineBasicMaterial({ color: pink }));
+  edges.position.set(cx, hh / 2, cz);
+  scene.add(edges);
+  const floor = mesh(new THREE.PlaneGeometry(hall.w, hall.h), basic('#3a0a44', { transparent: true, opacity: 0.85 }), hall.x + hall.w / 2, 0.4, hall.y + hall.h / 2);
+  floor.rotation.x = -Math.PI / 2;
+  scene.add(floor);
+  for (let i = 0; i < 8; i++) {
+    const s = mesh(PLANE, symMat(i), hall.x + hall.w / 2, 0.8, hall.y + 24 + i * (hall.h - 48) / 7);
+    s.rotation.x = -Math.PI / 2;
+    s.scale.set(24, 24, 1);
+    scene.add(s);
+  }
+  for (let i = 0; i < 6; i++) {
+    const s = mesh(PLANE, symMat(i + 2), b.x + 16 + (i % 3) * (b.w - 32) / 2, 0, b.y + b.h + 0.8);
+    s.position.y = 18 + Math.floor(i / 3) * 36;
+    s.scale.set(16, 16, 1);
+    scene.add(s);
+  }
+  scene.add(toriiGroup(hallGate.x + hallGate.w / 2, hallGate.y + hallGate.h / 2));
+  const tint = mesh(new THREE.PlaneGeometry(WORLD, WORLD), basic('#ff3ac8', { transparent: true, opacity: 0.1, depthWrite: false }), WORLD / 2, 2, WORLD / 2);
+  tint.rotation.x = -Math.PI / 2;
+  scene.add(tint);
+}
+
+// The Supernatural pocket: dark gothic stone, a red torii gate, and an enormous low moon
+function addSuperTo(scene) {
+  const ground = mesh(new THREE.PlaneGeometry(SUP.size, SUP.size), new THREE.MeshBasicMaterial({ map: supGroundTex }), SUP.size / 2, 0, SUP.size / 2);
+  ground.rotation.x = -Math.PI / 2;
+  scene.add(ground);
+  for (const b of SUP.blds) scene.add(buildingMesh(b));
+  scene.add(toriiGroup(SUP.gate.x + SUP.gate.w / 2, SUP.gate.y + SUP.gate.h / 2));
+  // The moon hangs low over the gothic stone, inside the camera's view
+  scene.add(mesh(new THREE.IcosahedronGeometry(90, 1), basic('#ffd6ea'), 600, 130, 40));
+  const halo = glowSprite('255,170,210', 360);
+  halo.position.set(600, 130, 40);
+  scene.add(halo);
+  // The stone: the seam from the other side. Kona reads it with E.
+  const st = SUP.stone;
+  scene.add(mesh(new THREE.OctahedronGeometry(14, 0), basic('#ff7adc'), st.x, 22, st.y));
+  const sg = glowSprite('255,122,220', 80);
+  sg.position.set(st.x, 22, st.y);
+  scene.add(sg);
+}
+
+// Paint one plate per room. Each plate is a flat 2D image, like a PS2 pre-rendered background.
+function bakeRoomPlates(scene, grid, out) {
+  for (let i = 0; i < grid * grid; i++) {
+    setRoomCamera(i % grid, Math.floor(i / grid));
+    bakeRenderer.render(scene, cam3);
     const c = document.createElement('canvas');
     c.width = LW; c.height = LH;
     c.getContext('2d').drawImage(bakeRenderer.domElement, 0, 0);
-    plates.push(c);
+    out.push(c);
   }
 }
 
+function buildBakedWorld() {
+  addCityTo(bakeScene);
+  bakeRoomPlates(bakeScene, GRID, plateSets.ordinary);
+  addCityTo(distScene);
+  addDistortionTo(distScene);
+  bakeRoomPlates(distScene, GRID, plateSets.distorted);
+  addSuperTo(superScene);
+  bakeRoomPlates(superScene, SUP.grid, plateSets.supernatural);
+}
+
 // ================= Live overlay: occluders, actors and effects =================
-function buildOverlay() {
-  // Invisible depth-only boxes: they hide actors standing behind buildings
-  const occluderMat = new THREE.MeshBasicMaterial({ colorWrite: false });
-  for (const b of [...blds, clockTower]) {
+// Invisible depth-only boxes hide actors standing behind buildings. Rebuilt on every world switch,
+// so the Supernatural pocket never inherits the Ordinary city's occluders.
+const occluderMat = new THREE.MeshBasicMaterial({ colorWrite: false });
+let occGroup = null;
+function buildOccluders() {
+  if (occGroup) {
+    overlay.remove(occGroup);
+    occGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+  }
+  occGroup = new THREE.Group();
+  for (const b of worldSup ? blds : [...blds, clockTower]) {
     const hh = bH(b);
     const o = mesh(new THREE.BoxGeometry(b.w, hh, b.h), occluderMat, b.x + b.w / 2, hh / 2, b.y + b.h / 2);
     o.renderOrder = -10;   // write depth before any actor draws
-    overlay.add(o);
+    occGroup.add(o);
   }
+  overlay.add(occGroup);
+}
+
+function buildOverlay() {
+  buildOccluders();
   clockView = makeClockView();
   overlay.add(clockView.root);
+  hollowView = makeHollowView();
+  overlay.add(hollowView.root);
   kona = makeKona();
   overlay.add(kona.root);
 
@@ -925,6 +1166,26 @@ function makeFragView() {
   return { root };
 }
 
+// The Distorted's presence: a pale double of Kona with pink eyes, standing in the corridor
+function makeHollowView() {
+  const root = new THREE.Group();
+  const cloth = lamb('#ffb3e6', { emissive: colorOf('#4a0f3c'), transparent: true, opacity: 0.85 });
+  const skin = lamb('#f7e4ef', { emissive: colorOf('#2a1030') });
+  const hair = lamb('#0a0410');
+  const eye = basic('#ff2d9a');
+  root.add(mesh(new THREE.CylinderGeometry(7, 9, 22, 6), cloth, 0, 11, 0));
+  root.add(mesh(new THREE.IcosahedronGeometry(7.5, 0), skin, 0, 30, 0));
+  root.add(mesh(new THREE.IcosahedronGeometry(8.2, 0), hair, -2.5, 31.5, 0));
+  root.add(mesh(new THREE.BoxGeometry(1, 2, 1.6), eye, 7.2, 31, 3.2));
+  root.add(mesh(new THREE.BoxGeometry(1, 2, 1.6), eye, 7.2, 31, -3.2));
+  root.add(shadow(12));
+  root.scale.setScalar(ACTOR_SCALE);
+  const aura = glowSprite('255,122,220', 70);
+  aura.position.y = 18;
+  root.add(aura);
+  return { root };
+}
+
 function makePulseView() {
   const root = new THREE.Group();
   const mA = ownMat(basic('#7ff7ff', { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
@@ -976,6 +1237,13 @@ const VIEW_MAKERS = {
   shot: () => makeShotView(), orb: () => makeOrbView(), ember: () => makeEmberView(),
   pulse: () => makePulseView(), frag: () => makeFragView()
 };
+
+// What the hollow Kona says in the corridor: conflicting memories, one at a time
+const HOLLOW_LINES = [
+  'Your reflection in the corridor glass is a half-second late. It has a scar on its chin from when you were eight. You do not.',
+  'Somebody keeps a room for you at the end of this hall. The door is painted yellow. You remember living behind it, and you remember this building empty for years.',
+  'The hollow Kona looks past you at the seam door and whispers the name the city gave you before you had one.'
+];
 function viewOf(obj) {
   if (!obj.view) {
     obj.view = VIEW_MAKERS[obj.kind](obj);
@@ -1015,10 +1283,25 @@ let curRoom = -1;
 const enemies = [], shots = [], eshots = [], pulses = [], embers = [];
 let parts = [];
 
+// ================= Realm: the three states of reality =================
+// realm is 'ordinary' | 'distorted' | 'supernatural'. The screen state (title/playing/over/won) is separate.
+let realm = 'ordinary';
+let worldSup = false;     // true while the Supernatural pocket's walls and plates are loaded
+let lockout = 0;          // seconds Kona cannot reach between the lines after her name slips
+let hollowCd = 0;
+let stoneRead = false;    // the Supernatural stone has spoken
+const inSupernatural = () => realm === 'supernatural';
+let identity = 100;       // Self: Kona's grip on her own name. The Distorted drains it; memories restore it
+let distTimer = 0;        // seconds left before the veil lets go while Kona is inside it
+let slipCd = 0;           // countdown between chances of an involuntary slip into the Distorted
+let veilFlash = 0;        // brief flash on every realm change
+let hollowLine = 0;
+let curSet = null;        // plate set currently painted into #bg
+
 // ================= Input =================
 const keys = {};
 const mouse = { cx: window.innerWidth / 2, cy: window.innerHeight / 2, down: false, right: false };
-const GAME_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyE', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+const GAME_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyE', 'KeyF', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 
 window.addEventListener('keydown', e => {
   if (GAME_KEYS.includes(e.code)) e.preventDefault();
@@ -1027,6 +1310,7 @@ window.addEventListener('keydown', e => {
   if (e.repeat) return;
   if (e.code === 'KeyR') castPulse();
   if (e.code === 'KeyE') interact();
+  if (e.code === 'KeyF') toggleDistorted();
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; });
 window.addEventListener('blur', () => {
@@ -1061,11 +1345,13 @@ function aimPoint() {
 // Swap the painted plate and camera when Kona enters a new room (PS2-style camera cut)
 function syncRoom() {
   const room = roomOf(P.x, P.y);
-  if (room !== curRoom) {
+  const set = plateSetFor();
+  if (room !== curRoom || set !== curSet) {
     curRoom = room;
-    bgCtx.drawImage(plates[room], 0, 0);
+    curSet = set;
+    bgCtx.drawImage(set[room], 0, 0);
   }
-  setRoomCamera(room % GRID, Math.floor(room / GRID));
+  setRoomCamera(room % curGrid, Math.floor(room / curGrid));
 }
 
 // ================= Entities =================
@@ -1097,11 +1383,12 @@ function spawnEnemy() {
     const a = Math.random() * TAU;
     const d = 560 + Math.random() * 120;
     const x = P.x + Math.cos(a) * d, y = P.y + Math.sin(a) * d;
-    if (x < 30 || y < 30 || x > WORLD - 30 || y > WORLD - 30) continue;
+    if (x < 30 || y < 30 || x > curSize - 30 || y > curSize - 30) continue;
     if (circleHitsWalls(x, y, 18)) continue;
     const r = Math.random();
     let type;
-    if (elapsed < 25) type = r < 0.8 ? 'drift' : 'wisp';
+    if (worldSup) type = r < 0.3 ? 'drift' : r < 0.6 ? 'wisp' : 'mask';
+    else if (elapsed < 25) type = r < 0.8 ? 'drift' : 'wisp';
     else type = r < 0.45 ? 'drift' : r < 0.75 ? 'wisp' : 'mask';
     enemies.push(makeEnemy(type, x, y));
     return;
@@ -1141,6 +1428,8 @@ function damage(n) {
   P.inv = 0.4;
   P.flash = 0.3;
   shake = 10;
+  // A blow in the Distorted knocks Kona back out of it; the Supernatural does not let go so easily
+  if (realm === 'distorted') exitDistorted('hit');
 }
 
 function resolveCircle(o) {
@@ -1163,8 +1452,8 @@ function resolveCircle(o) {
       else o.y = w.y + w.h + o.r;
     }
   }
-  o.x = clamp(o.x, o.r, WORLD - o.r);
-  o.y = clamp(o.y, o.r, WORLD - o.r);
+  o.x = clamp(o.x, o.r, curSize - o.r);
+  o.y = clamp(o.y, o.r, curSize - o.r);
 }
 
 function updateEnemy(e, dt) {
@@ -1241,6 +1530,18 @@ function castPulse() {
 
 function interact() {
   if (state !== 'playing') return;
+  if (worldSup) {
+    if (dist(P.x, P.y, SUP.stone.x, SUP.stone.y) < 60) readStone();
+    else showToast('Only the stone answers here. The gate behind you leads back to the corridor.', 3000);
+    return;
+  }
+  if (realm === 'distorted' && inRect(P.x, P.y, hallGate)) { crossSeam(); return; }
+  if (seamB && dist(P.x, P.y, center(seamB).x, center(seamB).y) < 120) {
+    showToast(realm === 'distorted'
+      ? 'The corridor runs south to a gate. Walk to its end and speak to the veil there.'
+      : 'The door is only a door to ordinary eyes. Reach between the lines (F) to see what this building hides.', 4200);
+    return;
+  }
   const s = shrines.find(s => dist(P.x, P.y, s.cx, s.cy) < 90);
   if (!s) { showToast('Nothing answers here. The city only speaks at its shrines.', 2800); return; }
   const wait = 25 - (elapsed - s.lastUsed);
@@ -1248,6 +1549,7 @@ function interact() {
   s.lastUsed = elapsed;
   P.hp = Math.min(P.maxHp, P.hp + 35);
   P.en = P.maxEn;
+  identity = Math.min(100, identity + 15);
   burst(s.cx, s.cy, '255,220,160', 24);
   showToast(SHRINE_LINES[s.line % SHRINE_LINES.length], 5000);
   s.line++;
@@ -1256,12 +1558,160 @@ function interact() {
 function collectFragment(f) {
   f.got = true;
   collected++;
+  identity = Math.min(100, identity + 25);   // a memory gives back a little of your name
   burst(f.x, f.y, '127,247,255', 20);
   const n = frags.indexOf(f) + 1;
-  if (collected === frags.length) {
+  if (collected === ORD.frags.length) {
     showToast(`Memory ${n}/5 — ${f.lore} All five memories gathered. The clock tower begins to tick.`, 9000);
   } else {
     showToast(`Memory ${n}/5 — ${f.lore}`, 7000);
+  }
+}
+
+// ================= Realm transitions: the three states of reality =================
+// Ordinary: the living city. Distorted: a state Kona taps into with F, at a cost to her Self.
+// Supernatural: the far side, reached only through the Distorted corridor's gate.
+const DIST_IN_COST = 8, SEAM_COST = 25, DIST_DRAIN = 3, HIT_COST = 6;
+const ENTER_LINES = {
+  choice: 'You reach between the lines. The city goes thin, and the seam building starts to talk. Every second here costs a little of your name.',
+  slip: 'The veil pulls you in without asking. The seam building is wrong now: symbols crawl up its walls, and its corridor runs past its own ends.'
+};
+const EXIT_LINES = {
+  choice: 'You let the veil go. The building is a building again, and your name settles back a little thinner.',
+  veil: 'The veil lets go without asking. The corridor folds back into a dead apartment block, and you are left holding a sentence you did not finish.',
+  hit: 'The blow throws you out of the veil. Your reflection stays behind a half-second too long, and something takes a little of your name with it.',
+  self: 'Your name runs out. The veil spits you onto the street, and for a while you cannot find the way back in.'
+};
+
+function plateSetFor() {
+  if (worldSup) return plateSets.supernatural;
+  return realm === 'distorted' ? plateSets.distorted : plateSets.ordinary;
+}
+
+// The corridor is walkable only in the Distorted. Outside it, the seam door is a solid wall.
+function syncBarrier() {
+  if (!hallBarrier || worldSup) return;
+  const i = walls.indexOf(hallBarrier);
+  if (realm === 'distorted') { if (i >= 0) walls.splice(i, 1); }
+  else if (i < 0) walls.push(hallBarrier);
+}
+
+function applyRealm(r) {
+  realm = r;
+  if (r === 'ordinary') delete document.body.dataset.realm;
+  else document.body.dataset.realm = r;
+  const lbl = $('realm');
+  lbl.textContent = r === 'supernatural' ? 'SUPERNATURAL' : r === 'distorted' ? 'DISTORTED' : 'ORDINARY';
+  lbl.className = r === 'ordinary' ? '' : r;
+  syncBarrier();
+  veilFlash = 0.35;
+}
+
+// Swap the live world (Ordinary city or Supernatural pocket). Entities belong to one world, so they are cleared.
+function loadWorld(sup) {
+  worldSup = sup;
+  if (sup) {
+    walls = SUP.walls; blds = SUP.blds; decor = SUP.decor; frags = SUP.frags; shrines = SUP.shrines;
+    clockTower = null; curSize = SUP.size; curGrid = SUP.grid;
+  } else {
+    walls = ORD.walls; blds = ORD.blds; decor = ORD.decor; frags = ORD.frags; shrines = ORD.shrines;
+    clockTower = ORD.clock; curSize = ORD.size; curGrid = ORD.grid;
+  }
+  clearEntities();
+  buildOccluders();
+  curRoom = -1;
+}
+
+function enterDistorted(cause) {
+  applyRealm('distorted');
+  distTimer = 12 + Math.random() * 8;   // the veil does not hold for long
+  showToast(ENTER_LINES[cause], 6000);
+}
+
+function exitDistorted(cause) {
+  if (realm !== 'distorted') return;
+  if (cause === 'hit') identity = Math.max(0, identity - HIT_COST);
+  if (cause === 'self') lockout = 30;
+  applyRealm('ordinary');
+  slipCd = 6 + Math.random() * 6;
+  showToast(EXIT_LINES[cause], 5500);
+}
+
+// F: tap in or out by choice. Tapping in costs Self; tapping out is free.
+function toggleDistorted() {
+  if (state !== 'playing') return;
+  if (worldSup) { showToast('You are already on the far side. There is no veil here to tap.', 2600); return; }
+  if (realm === 'distorted') { exitDistorted('choice'); return; }
+  if (lockout > 0) { showToast(`Your name is still slipping. Reaching between the lines is closed for ${Math.ceil(lockout)}s.`, 2600); return; }
+  if (identity < DIST_IN_COST) { showToast('Too little of you is left to reach between the lines. Memories and shrines can give it back.', 3200); return; }
+  identity -= DIST_IN_COST;
+  enterDistorted('choice');
+}
+
+// E at the corridor's end: the veil opens onto the Supernatural. It costs a large share of Self.
+function crossSeam() {
+  if (realm !== 'distorted' || worldSup) return false;
+  if (identity < SEAM_COST) { showToast(`The seam wants ${SEAM_COST} of your name to open. You have ${Math.floor(identity)}.`, 3400); return false; }
+  identity -= SEAM_COST;
+  loadWorld(true);
+  P.x = SUP.spawn.x; P.y = SUP.spawn.y;
+  applyRealm('supernatural');
+  burst(P.x, P.y, '255,122,220', 26);
+  showToast('The seam tears open, and the building is no longer a building. A gothic stone stands where its lobby was, under a moon too close to the city. Your name tastes like iron.', 8000);
+  return true;
+}
+
+// Walking onto the far gate returns Kona to the corridor, still inside the veil
+function leaveSupernatural() {
+  loadWorld(false);
+  const c = center(hallGate);
+  P.x = c.x; P.y = c.y;
+  applyRealm('distorted');
+  distTimer = 12 + Math.random() * 6;
+  showToast('You step back through the gate. The corridor is still there, and so is the hollow beside it. The veil has not let go yet.', 5000);
+}
+
+function readStone() {
+  if (stoneRead) { showToast('The stone has already said what it knows. It is warm now, the way a name is warm once it has been said aloud.', 4500); return; }
+  stoneRead = true;
+  identity = Math.min(100, identity + 10);
+  burst(SUP.stone.x, 22, '255,122,220', 20);
+  showToast('The stone is carved with two names. The city has worn one of them smooth. The other is yours, and it is only half finished.', 7000);
+}
+
+// Per-frame realm rules: the veil's timer, Self drain, the hollow, involuntary slips, and the far gate
+function updateRealm(dt) {
+  lockout = Math.max(0, lockout - dt);
+  veilFlash = Math.max(0, veilFlash - dt);
+  if (worldSup) {
+    if (inRect(P.x, P.y, SUP.gate)) leaveSupernatural();
+    return;
+  }
+  if (realm === 'distorted') {
+    distTimer -= dt;
+    identity = Math.max(0, identity - DIST_DRAIN * dt);
+    if (hollow && dist(P.x, P.y, hollow.x, hollow.y) < 110) {
+      identity = Math.max(0, identity - 2 * dt);
+      hollowCd -= dt;
+      if (hollowCd <= 0) {
+        showToast(HOLLOW_LINES[hollowLine % HOLLOW_LINES.length], 6000);
+        hollowLine++;
+        hollowCd = 12;
+      }
+    }
+    if (identity <= 0) exitDistorted('self');
+    else if (distTimer <= 0) exitDistorted('veil');
+    return;
+  }
+  // Ordinary: the veil may pull Kona in near the seam door. A thinner name slips more easily.
+  slipCd -= dt;
+  if (slipCd <= 0 && lockout <= 0 && seamB) {
+    slipCd = 3;
+    const c = center(seamB);
+    if (dist(P.x, P.y, c.x, c.y) < 150) {
+      const pull = 0.12 + (1 - identity / 100) * 0.5;
+      if (Math.random() < pull) enterDistorted('slip');
+    }
   }
 }
 
@@ -1270,9 +1720,9 @@ const CFG = {
   title: {
     h1: 'METALHEART',
     h2: 'Kona Fields · a city that never quite is',
-    body: 'The city is awake, and its streets remember you even when you do not remember them. Gather five memories, restore your name, and reach the clock tower before the night runs out.',
+    body: 'The city is awake, and its streets remember you even when you do not remember them. Gather five memories, restore your name, and reach the clock tower before the night runs out. Reaching between the lines is possible, but every crossing takes a little of your name with it.',
     btn: 'Enter the City',
-    controls: 'WASD move · Mouse aim · Left click shoot · Right click hold to walk toward cursor · R Echo Pulse · E shrine'
+    controls: 'WASD move · Mouse aim · Left click shoot · Right click hold to walk toward cursor · R Echo Pulse · E speak, commune, cross · F reach between the lines'
   },
   over: {
     h1: 'Game Over',
@@ -1315,11 +1765,15 @@ function clearEntities() {
 
 function startRun() {
   clearEntities();
+  loadWorld(false);
   P = makePlayer();
-  frags.forEach(f => { f.got = false; });
-  shrines.forEach(s => { s.lastUsed = -999; s.line = 0; });
+  ORD.frags.forEach(f => { f.got = false; });
+  ORD.shrines.forEach(s => { s.lastUsed = -999; s.line = 0; });
   collected = 0; kills = 0; elapsed = 0; spawnCd = 2; shake = 0;
+  identity = 100; lockout = 0; stoneRead = false; hollowLine = 0; hollowCd = 2;
+  slipCd = 6; distTimer = 0;
   state = 'playing';
+  applyRealm('ordinary');
   syncRoom();
   $('screen').classList.add('hidden');
   showToast('Kona wakes in MetalHeart. Something here is waiting to be remembered.', 5000);
@@ -1342,6 +1796,7 @@ $('btn').addEventListener('click', startRun);
 // ================= Update =================
 function update(dt) {
   elapsed += dt;
+  updateRealm(dt);
 
   P.shotCd = Math.max(0, P.shotCd - dt);
   P.pulseCd = Math.max(0, P.pulseCd - dt);
@@ -1472,7 +1927,7 @@ function update(dt) {
   }
 
   // Goal: clock tower once all memories are gathered
-  if (collected === frags.length) {
+  if (!worldSup && collected === ORD.frags.length) {
     const cx = clockTower.x + clockTower.w / 2, cy = clockTower.y + clockTower.h / 2;
     if (dist(P.x, P.y, cx, cy) < 150) { winGame(); return; }
   }
@@ -1528,8 +1983,11 @@ const projV = new THREE.Vector3();
 
 function updateCompass() {
   let target = null;
-  if (state === 'playing') {
-    if (collected < frags.length) {
+  if (state === 'playing' && worldSup) {
+    // Far side: first the stone, then the gate back to the corridor
+    target = stoneRead ? center(SUP.gate) : SUP.stone;
+  } else if (state === 'playing') {
+    if (collected < ORD.frags.length) {
       let best = Infinity;
       for (const f of frags) {
         if (f.got) continue;
@@ -1558,8 +2016,16 @@ function updateCompass() {
   compassEl.style.left = (ax / LW * 100) + '%';
   compassEl.style.top = (ay / LH * 100) + '%';
   arrowEl.style.transform = `rotate(${ang}rad)`;
-  arrowEl.style.borderLeftColor = collected < frags.length ? '#7ff7ff' : '#ffd08a';
+  arrowEl.style.borderLeftColor = collected < ORD.frags.length ? '#7ff7ff' : '#ffd08a';
   labelEl.textContent = `${meters} m`;
+}
+
+// Kona's name frays as her Self drops: the HUD shows it, the city speaks it differently
+function nameFor(id) {
+  if (id > 75) return 'Kona Fields';
+  if (id > 45) return 'Kona Fi_lds';
+  if (id > 20) return 'K?na F?elds';
+  return '… girl';
 }
 
 function updateHUD() {
@@ -1567,8 +2033,14 @@ function updateHUD() {
   $('enFill').style.width = (P.en / P.maxEn * 100) + '%';
   $('hpText').textContent = Math.ceil(P.hp) + ' / ' + P.maxHp;
   $('enText').textContent = Math.floor(P.en) + ' / ' + P.maxEn;
-  $('fragText').textContent = collected + ' / ' + frags.length;
+  $('selfFill').style.width = identity + '%';
+  $('selfFill').classList.toggle('low', identity < 25);
+  $('selfText').textContent = lockout > 0 ? 'slipping ' + Math.ceil(lockout) + 's' : Math.floor(identity) + ' / 100';
+  $('ownName').textContent = nameFor(identity);
+  $('fragText').textContent = collected + ' / ' + ORD.frags.length;
   $('abState').textContent = P.pulseCd > 0 ? P.pulseCd.toFixed(1) + 's' : (P.en < 30 ? 'low echo' : 'ready');
+  const dState = worldSup ? 'far side' : realm === 'distorted' ? 'inside' : lockout > 0 ? 'locked' : 'tap in';
+  $('distState').textContent = dState;
 }
 
 function renderFrame() {
@@ -1582,11 +2054,21 @@ function renderFrame() {
   kona.cloth.emissive.setRGB(P.flash > 0 ? 0.6 : 0, 0, 0);
 
   // Clock tower: hands run backwards, beam appears once every memory is found
-  const ready = collected === frags.length;
+  // The clock tower belongs to the Ordinary city only; it is hidden on the far side
+  const ready = !worldSup && collected === ORD.frags.length;
+  clockView.root.visible = !worldSup;
   clockView.beam.visible = ready;
   clockView.door.visible = ready;
   clockView.hourPivot.rotation.z = t * 0.35;
   clockView.minPivot.rotation.z = t * 2.4;
+
+  // The hollow: Kona's pale double, only in the corridor while the veil is open
+  const hollowOn = realm === 'distorted' && !worldSup && !!hollow;
+  hollowView.root.visible = hollowOn;
+  if (hollowOn) {
+    hollowView.root.position.set(hollow.x, Math.sin(t * 2) * 1.5, hollow.y);
+    hollowView.root.rotation.y = -Math.PI / 2 + Math.sin(t * 0.8) * 0.4;
+  }
 
   syncParticles();
   renderer.render(overlay, cam3);
@@ -1599,11 +2081,19 @@ function renderFrame() {
   const sy = shake > 0 ? (Math.random() - 0.5) * shake : 0;
   stage.style.transform = `translate(calc(-50% + ${sx.toFixed(1)}px), calc(-50% + ${sy.toFixed(1)}px))`;
 
+  // Veil flash on every realm change
+  if (veilFlash > 0) {
+    heartEl.style.background = 'radial-gradient(ellipse at center, rgba(255,122,220,0.15) 0%, rgba(255,122,220,0.5) 100%)';
+    heartEl.style.opacity = (veilFlash / 0.35 * 0.8).toFixed(3);
+  } else {
+    heartEl.style.background = '';
+  }
+
   // Heartbeat tint and hurt flash
   const ratio = P.hp / P.maxHp;
   const bpm = 58 + (1 - ratio) * 90;
   const beat = Math.pow(Math.max(0, Math.sin(t * TAU * bpm / 60)), 12);
-  heartEl.style.opacity = state === 'playing' ? ((0.1 + 0.5 * (1 - ratio)) * beat).toFixed(3) : '0';
+  if (veilFlash <= 0) heartEl.style.opacity = state === 'playing' ? ((0.1 + 0.5 * (1 - ratio)) * beat).toFixed(3) : '0';
   hurtEl.style.opacity = (P.flash / 0.3 * 0.8).toFixed(3);
 
   // Reticle follows the real cursor
@@ -1624,6 +2114,12 @@ buildOverlay();
 P = makePlayer();
 syncRoom();
 showScreen('title');
+// Read-only state snapshot for automated browser tests
+window.__metalheart = {
+  teleport: (x, y) => { P.x = x; P.y = y; },
+  setIdentity: v => { identity = v; },
+  snapshot: () => ({ state, realm, worldSup, identity: Math.round(identity), lockout: Math.round(lockout), collected, player: P && { x: Math.round(P.x), y: Math.round(P.y), hp: Math.round(P.hp) }, seam: seamB && { x: seamB.x, y: seamB.y, w: seamB.w, h: seamB.h }, gate: hallGate, plateSets: { o: plateSets.ordinary.length, d: plateSets.distorted.length, s: plateSets.supernatural.length } })
+};
 
 let last = performance.now();
 function frame(now) {
