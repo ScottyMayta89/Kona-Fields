@@ -14,7 +14,7 @@ The three states share the same ground. They are not menu dimensions.
 - **Ordinary** (`realm = 'ordinary'`): the living city. The abandoned apartment building (the seam) sits in the Lanes district. Its door is solid.
 - **Distorted** (`realm = 'distorted'`): the veil. Kona taps in and out with F. Tapping in costs 8 Self, and the veil drains 3 Self per second. The seam building shows glyphs on its walls, a pink ghost outline, and a corridor running south out of its door. A hollow double of Kona stands in the corridor and speaks in conflicting memories, and standing near it drains Self faster. The veil lets go by itself after 12 to 20 seconds, when Self runs out, or when a blow lands. Each forced exit costs Self or sets a lockout (30 s after Self runs out).
 - **Supernatural** (`realm = 'supernatural'`): a separate pocket with its own walls, dark ground, a low pink moon, and a gothic stone. Crossing from the corridor's gate with E costs 25 Self. Reading the stone with E restores 10 Self. Walking back onto the far gate returns Kona to the corridor, still inside the veil.
-- **Self** (identity, 0 to 100) is Kona's grip on her name. It is shown in the HUD. Her name frays as it drops (`Kona Fields` → `Kona Fi_lds` → `K?na F?elds` → `… girl`). Memories restore 25 Self, shrines restore 15, and the stone restores 10. A missing Self meter in the HUD means the mechanic is not loaded.
+- **Self** (identity, 0 to 100) is Kona's grip on her name. It is shown in the HUD. Her name frays as it drops (`Kona Fields` → `Kona Fi_lds` → `K?na F?elds` → `… girl`). Memories restore 25 Self, shrines restore 15, and the stone restores 10. While the veil is open, a low Self makes it easier for the veil to pull Kona in again near the seam.
 
 ## Controls
 - WASD / arrows: move
