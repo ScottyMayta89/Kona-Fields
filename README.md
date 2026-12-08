@@ -1,72 +1,97 @@
 # MetalHeart — Kona Fields (browser game)
 
-A single-screen browser game in one HTML file (`public/game/index.html`, served at `/game/`). Rendering uses a PS2-style pipeline: each of the 64 city rooms is pre-rendered once into a fixed-camera background plate, and low-poly Three.js actors, buildings occluders and effects are drawn live over it at 640x360, scaled up with hard pixels and scanlines. Kona Fields, 14, explores the surreal cyber city MetalHeart, uses Echo abilities against supernatural enemies, and gathers five memories to restore her identity at the clock tower.
+A single-file, browser-based open-world game (`public/game/index.html`, served at `/game/`). Kona Fields, 14, walks one continuous city called MetalHeart. The city is built from Three.js low-poly meshes with a PS2-era look: flat shading, fog, a 640x360 internal resolution scaled up with hard pixels, and scanlines. Kona uses Echo abilities against supernatural enemies, reads the people and places of the city, and gathers five memories to restore her identity at the clock tower.
 
-## Features
-- Seeded city layout: neon nightlife, gothic quarter, residential lanes, shrines, clock tower
-- Enemies: Drift (chaser), Wisp (ranged orb shooter), Mask (lunge attacker)
-- Shard shots (left click), Echo Pulse AoE (R), shrine healing (E)
-- Five memory fragments; collect all, then reach the clock tower to win
-- Game Over screen with Restart; Restart also available after winning
+The game is a single HTML file with inline module script. Three.js r160 loads through an importmap from jsDelivr. There are no image or audio assets. Everything is procedural simple shapes.
 
-### The three states of reality (vertical slice)
-The three states share the same ground. They are not menu dimensions.
-- **Ordinary** (`realm = 'ordinary'`): the living city. The abandoned apartment building (the seam) sits in the Lanes district. Its door is solid.
-- **Distorted** (`realm = 'distorted'`): the veil. Kona taps in and out with F. Tapping in costs 8 Self, and the veil drains 3 Self per second. The seam building shows glyphs on its walls, a pink ghost outline, and a corridor running south out of its door. A hollow double of Kona stands in the corridor and speaks in conflicting memories, and standing near it drains Self faster. The veil lets go by itself after 12 to 20 seconds, when Self runs out, or when a blow lands. Each forced exit costs Self or sets a lockout (30 s after Self runs out).
-- **Supernatural** (`realm = 'supernatural'`): a separate pocket with its own walls, dark ground, a low pink moon, and a gothic stone. Crossing from the corridor's gate with E costs 25 Self. Reading the stone with E restores 10 Self. Walking back onto the far gate returns Kona to the corridor, still inside the veil.
-- **Self** (identity, 0 to 100) is Kona's grip on her name. It is shown in the HUD. Her name frays as it drops (`Kona Fields` → `Kona Fi_lds` → `K?na F?elds` → `… girl`). Memories restore 25 Self, shrines restore 15, and the stone restores 10. While the veil is open, a low Self makes it easier for the veil to pull Kona in again near the seam.
+## World
+One 3000 x 3000 unit city, with roads on a 200-unit grid. It is not split into rooms. The follow camera moves with Kona across every district.
+
+| District | Character |
+|---|---|
+| MetalHeart Underground (centre, spawn) | Neon nightlife, the club, DJ Velvet, the central plaza |
+| Educational District (north-west) | The school, the library, Old Tsuru. Its Distorted version reveals a hidden classroom |
+| Residential District (west) | Apartment blocks and houses. The seam building (apartments) is here, with the corridor and the Distorted gate |
+| Commercial District (east) | Arcade, cafe, Mari. Shops and neon |
+| Subway & Labs (south-centre) | Subway stairs, the laboratory, Pell |
+| Forest Outskirts (north-east) | Dense trees and the forest enemy mix (drift, wisp, mask) |
+| Clockside Quarter (south-east) | The clock tower. It is the win goal |
+| Displaced District (north-centre) | Gothic blocks. Intended as the overlap zone (see Not yet implemented) |
+
+Districts are defined in `DISTRICTS`. Buildings are placed with a seeded RNG, so the layout is the same on every run.
+
+### Supernatural pocket
+A separate, self-contained zone at (4000, 4000), off the city map. You reach it only through the Distorted corridor's gate with E. It has its own walls, spires, a stone, and a far gate that returns you to the corridor.
 
 ## Controls
-- WASD / arrows: move
-- Mouse: aim on the ground plane (camera is fixed per room, PS2-style camera cuts)
-- Left click: shoot
-- Right click (hold): walk toward cursor
-- R: Echo Pulse (6s cooldown, 30 Echo)
-- E: commune with a shrine (25s cooldown per shrine); read the stone or cross the seam when there
-- F: reach between the lines (Distorted on/off); on the far side F does nothing
-- Enter: start / restart
+- **WASD**: move, relative to the camera (W goes away from Kona)
+- **Arrow keys** or **right-drag**: orbit the camera around Kona. Up and down change pitch
+- **Mouse** / **reticle**: aim at the ground point under screen centre
+- **Left click** (hold): shoot shards
+- **R**: Echo Pulse (area blast, 6s cooldown, 30 Echo)
+- **E**: speak to a person, commune with a shrine (25s cooldown per shrine), read the stone, cross the seam or the far gate
+- **F**: reach between the lines (Distorted on or off). Does nothing in the pocket
+- **Enter**: start or restart
+
+The HUD shows Heart (health), Echo (ability energy), and Self (identity), a memory counter, the realm label, a compass to the nearest memory (or the clock tower once all five are found), and a minimap. The minimap shows NPCs, memories, enemies, and Kona's facing.
+
+## The three states of reality
+The states share the same ground. They are not menu dimensions.
+
+- **Ordinary** (`realm = 'ordinary'`): the living city. The seam building's door is solid, and its corridor is sealed by a barrier.
+- **Distorted** (`realm = 'distorted'`): the veil. Kona taps in and out with F. Tapping in costs 8 Self, and the veil drains 3 Self per second. The seam building shows glyphs and a pink ghost outline. The school is ghosted, and its hidden classroom becomes walkable (`hiddenB`). The corridor opens, with a hollow double of Kona that speaks in conflicting memories. Standing near the hollow drains Self faster. NPCs answer with their Distorted lines (`alt`). The veil lets go by itself after 12 to 20 seconds, when Self runs out, or when a blow lands. Each forced exit costs Self or sets a lockout (30s after Self runs out).
+- **Supernatural** (`realm = 'supernatural'`): the far side pocket. Crossing the gate costs 25 Self. The stone restores 10 Self once.
+- **Self** (identity, 0 to 100) is Kona's grip on her name. Memories restore 25, shrines restore 15, the stone restores 10. A low Self makes the veil more likely to pull Kona in near the seam (ordinary world).
+
+## Enemies and combat
+- **Drift**: chaser
+- **Wisp**: keeps range and fires glowing orbs
+- **Mask**: slow stalk, then a fast lunge
+- Enemies spawn in a ring around Kona. The forest mix leans toward wisps. The pocket mix is drift and mask.
+- Health embers drop sometimes. Shrines heal and refill Echo.
+
+## Memories and win
+Five memory fragments, one per district. The Educational one only appears in the Distorted. Collecting all five starts the clock tower and then reaching the tower wins the game.
 
 ## Read-only test hook
-`window.__metalheart` exposes `snapshot()`, `teleport(x, y)`, and `setIdentity(v)` for automated browser tests. It is not used by the game itself.
+`window.__metalheart` exposes:
+- `snapshot()`: read-only state (realm, zone, identity, district, positions, landmark footprints)
+- `teleport(x, y)`, `setIdentity(v)`: test setup
+- `setCamera(yaw, pitch)`: aim the follow camera for screenshots
+- `project(x, y, h)`: project a world point to canvas pixels, for checking what is in frame
+
+The game does not use these itself.
 
 ## Routes
-- `/game/`: the game
+- `/game/`: the game (served directly by Cloudflare Pages via `public/game/`; excluded from the Worker in `_routes.json`)
 - `/`: Hono template page (unchanged)
 
 ## Not yet implemented
-- Three states beyond the first slice: only one building (the seam), one corridor, and one Supernatural pocket. The rest of the city has no Distorted or Supernatural reveals yet
-- Ordinary NPCs with independent routines and personal histories
-- Seam-type landmarks in other districts (the spec's landmark overlaps)
-- Art, audio, and sprites (currently simple shapes)
-- Save progress, leaderboards
-- Difficulty settings, pause menu
+- The Displaced District overlap. It is a plain gothic district today. Realities do not overlap unpredictably there yet.
+- Subway and laboratory interiors. Only the stairs and lab footprints exist, and they are not walkable interiors.
+- Forest Outskirts creatures beyond the shared enemy types, and forest-only phenomena.
+- NPC routines (they stand still; their dialogue changes by realm).
+- Distorted classroom and school content beyond the hidden room.
+- Altered NPC appearances (dialogue changes only).
+- Ambient experimental electronic sound. There is no audio yet.
+- Save progress, leaderboards, pause menu, settings.
+- Balance: the Self economy, slip chance, and enemy numbers are untuned.
+- Performance: measured only in headless SwiftShader (about 2–3 fps). It has not been checked on a GPU browser.
 
 ## Next steps
-- Playtest the slip rate and the Self economy (the slip chance and drain are untuned)
-- Add seams at more ordinary landmarks and a second Supernatural pocket
-- Add Ordinary NPCs whose routines change when the veil is open
-- Replace shapes with sprites and add ambient audio
-- Add a pause screen and a settings panel
+- Playtest on a real GPU to measure frame rate. Trim draw calls if needed (merge static buildings per district).
+- Build the Displaced District overlap: a zone where realm changes at random and layouts swap.
+- Add a walkable subway and laboratory interior.
+- Add NPC routines that change with the veil.
+- Add ambient audio and a CRT/analog layer to the HUD.
 
 ## Development
 ```txt
 npm install
-npm run dev
+npm run build
+pm2 restart webapp   # wrangler pages dev on port 3000
 ```
 
-```txt
-npm run deploy
-```
+Test with Playwright (headless Chromium with SwiftShader): load `/game/`, use `window.__metalheart`, and check the console for errors.
 
-[For generating/synchronizing types based on your Worker configuration run](https://developers.cloudflare.com/workers/wrangler/commands/#types):
-
-```txt
-npm run cf-typegen
-```
-
-Pass the `CloudflareBindings` as generics when instantiation `Hono`:
-
-```ts
-// src/index.ts
-const app = new Hono<{ Bindings: CloudflareBindings }>()
-```
+Deployment is not configured yet. The project can deploy to the user's own Cloudflare account or to Genspark hosting. Either deploy path needs an explicit choice first.
